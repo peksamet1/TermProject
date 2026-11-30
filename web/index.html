@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 </head>
 <body>
-<title>Mikroşebeke Enerji Pazarı</title>
+<title>Mikroşebeke Simülatörü</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -114,6 +114,14 @@ td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: mid
 td.n, th.n { text-align: right; }
 tr:last-child td { border-bottom: 0; }
 
+/* Workspace */
+.work { display: grid; grid-template-columns: 250px minmax(0, 1fr) minmax(0, 360px); gap: 18px; align-items: start; }
+.params output { float: right; font-family: var(--font-mono); color: var(--ink); }
+.params label.f { display: block; }
+.params label.f input[type="range"] { padding: 0; border: 0; background: transparent; margin-top: 4px; }
+.params label.f select, .params label.f input[type="number"] { margin-top: 3px; }
+@media (max-width: 1180px) { .work { grid-template-columns: 230px minmax(0, 1fr); } .work > .side { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; } }
+@media (max-width: 820px) { .work, .work > .side { grid-template-columns: minmax(0, 1fr); } }
 /* Hero */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 28px; align-items: center; }
 .hero h2 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); }
@@ -194,96 +202,22 @@ details.more summary { cursor: pointer; font-weight: 600; }
   <div class="top-in">
     <div class="brand">
       <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="none" stroke="var(--line)" stroke-width="2"></circle><circle cx="15" cy="4" r="3.2" fill="var(--sun)"></circle><circle cx="25" cy="20" r="3.2" fill="var(--p2p)"></circle><circle cx="5" cy="20" r="3.2" fill="var(--batt)"></circle><circle cx="15" cy="15" r="3.6" fill="var(--ink)"></circle></svg>
-      <div><h1>Mikroşebeke Enerji Pazarı</h1><small>Merkeziyetsiz P2P enerji paylaşımı ve ticareti</small></div>
+      <div><h1>Mikroşebeke Simülatörü</h1><small>P2P enerji paylaşımı ve ticareti</small></div>
     </div>
     <nav class="tabs" aria-label="Bölümler">
-      <a href="#mantik" data-view="mantik">Nasıl çalışır</a>
-      <a href="#simulasyon" data-view="simulasyon">Canlı simülasyon</a>
+      <a href="#simulasyon" data-view="simulasyon">Simülasyon</a>
       <a href="#sonuclar" data-view="sonuclar">Sonuçlar</a>
-      <a href="#veri" data-view="veri">Veri yönetimi</a>
+      <a href="#veri" data-view="veri">Veri</a>
     </nav>
   </div>
 </header>
 
 <main>
-<!-- ============ NASIL ÇALIŞIR ============ -->
-<section class="view" id="v-mantik">
-  <div class="hero">
-    <div>
-      <div class="eyebrow">Bitirme projesi · Bilgisayar Mühendisliği</div>
-      <h2>Komşular fazla güneş enerjisini şebekeye ucuza satmak yerine birbirine satıyor.</h2>
-      <p class="lede">Her ev bir yazılım ajanı. Her 15 dakikada ajan kendi üretimini ve tüketimini ölçer, bataryasına ne kadar ayıracağına karar verir, kalanı yerel pazara emir olarak gönderir. Alış teklifi satış teklifini karşılarsa iki komşu anlaşır. Eşleşmeyen enerji en son dış şebekeye gider.</p>
-      <div class="row" style="margin-top:16px">
-        <a class="btn primary" href="#simulasyon">Simülasyonu izle</a>
-        <a class="btn" href="#veri">Kendi verini gir</a>
-      </div>
-    </div>
-    <div class="panel" style="padding:10px">
-      <div id="hero-scene" class="scene-wrap"></div>
-      <div class="legend" style="padding:4px 8px 6px">
-        <span><i class="dot" style="background:var(--p2p)"></i>Satış (fazla)</span>
-        <span><i class="dot" style="background:var(--load)"></i>Alış (açık)</span>
-        <span><i class="dot" style="background:var(--batt)"></i>Batarya doluluğu</span>
-        <span><i class="dot" style="background:var(--grid)"></i>Dış şebeke</span>
-      </div>
-    </div>
-  </div>
-
-  <div class="stack">
-    <div class="row">
-      <div>
-        <div class="eyebrow">Bir simülasyon adımı = 15 dakika, dört aşama, hep bu sırayla</div>
-        <h2 style="margin-top:4px">Bir adımın içinde ne oluyor?</h2>
-      </div>
-      <span class="spacer"></span>
-      <div class="seg" id="ex-pick" role="group" aria-label="Örnek an">
-        <button type="button" data-h="13" aria-pressed="true">Öğle 13:00</button>
-        <button type="button" data-h="20">Akşam 20:00</button>
-        <button type="button" data-h="cur">Simülasyondaki an</button>
-      </div>
-    </div>
-    <p class="note" id="ex-caption"></p>
-    <div class="stages" id="stages"></div>
-  </div>
-
-  <div class="grid2">
-    <div class="panel">
-      <h3>Fiyat bandı: neden iki taraf da kazanıyor?</h3>
-      <p class="note">Şebekeye satarken eve <b>geri alım tarifesi</b> ödenir, şebekeden alırken <b>perakende tarife</b> ödenir. Yerel ticaret bu iki fiyatın arasında olduğu sürece satıcı şebekeden fazla, alıcı şebekeden az öder. Ajanın fiyatı batarya doluluğuna göre kayar: dolu batarya ucuza satar, boş batarya perakendeye yakın teklif verir.</p>
-      <div id="band"></div>
-      <div class="legend"><span><i class="dot" style="background:var(--p2p)"></i>Satış teklifi (ask)</span><span><i class="dot" style="background:var(--load)"></i>Alış teklifi (bid)</span><span><i class="dot" style="background:var(--ink)"></i>Eşleşme fiyatı = iki teklifin ortası</span></div>
-    </div>
-    <div class="panel">
-      <h3>Merkez yok: her düğüm aynı pazarı kendisi hesaplar</h3>
-      <div id="mesh" style="margin-top:8px"></div>
-      <ul class="note" style="padding-left:18px;margin:6px 0 0;display:grid;gap:4px">
-        <li>Emirler ZeroMQ PUB/SUB ile herkese yayınlanır. Her emirde gönderim sırası (<span class="mono">seq</span>) vardır.</li>
-        <li>Her düğüm aynı emirlerle aynı CDA eşleşmesini kendi kopyasında bulur.</li>
-        <li>Alıcı işlemi satıcıya REQ-REP ile onaylatır: <span class="mono">TRADE</span> ya da <span class="mono">NACK</span>. Onaylanmayan miktar şebekeye düşer.</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="panel">
-    <div class="row"><h3>Proje fazları</h3><span class="spacer"></span><span class="note">Kaynak: repodaki durum raporu ve faz6 dalı</span></div>
-    <div class="phases" style="margin-top:12px">
-      <div class="phase done"><b>Faz 1</b><span>Tek kod tabanı, ortak veri yapıları</span><span class="chip sell">Bitti</span></div>
-      <div class="phase done"><b>Faz 2</b><span>Ajanlar ve enerji profilleri (Mesa)</span><span class="chip sell">Bitti</span></div>
-      <div class="phase done"><b>Faz 3</b><span>ZeroMQ mesajlaşma, 50 düğüm</span><span class="chip sell">Bitti</span></div>
-      <div class="phase done"><b>Faz 4</b><span>CDA ve TRADE/NACK onayı</span><span class="chip sell">Bitti</span></div>
-      <div class="phase done"><b>Faz 5</b><span>SimPy batarya fiziği, performans</span><span class="chip sell">Bitti</span></div>
-      <div class="phase wip"><b>Faz 6</b><span>Analiz, doluluğa göre pay, rapor</span><span class="chip now">Sürüyor</span></div>
-    </div>
-  </div>
-</section>
 
 <!-- ============ CANLI SİMÜLASYON ============ -->
 <section class="view" id="v-simulasyon" hidden>
   <div class="row">
-    <div>
-      <div class="eyebrow" id="sim-scen-name"></div>
-      <h2 style="margin-top:4px">Canlı simülasyon</h2>
-    </div>
+    <div class="eyebrow" id="sim-scen-name"></div>
     <span class="spacer"></span>
     <div class="seg" role="group" aria-label="Pazar">
       <button type="button" id="be-cda" aria-pressed="true">P2P pazar (CDA)</button>
@@ -291,7 +225,20 @@ details.more summary { cursor: pointer; font-weight: 600; }
     </div>
   </div>
 
-  <div class="grid2">
+  <div class="work">
+    <aside class="panel stack params" aria-label="Model parametreleri">
+      <h3>Model</h3>
+      <label class="f">Prosumer sayısı <output id="o-np"></output><input type="range" id="m-np" min="0" max="30" step="1"></label>
+      <label class="f">Consumer sayısı <output id="o-nc"></output><input type="range" id="m-nc" min="0" max="30" step="1"></label>
+      <label class="f">PV kurulu güç (kW) <output id="o-pv"></output><input type="range" id="m-pv" min="1" max="15" step="0.5"></label>
+      <label class="f">Batarya kapasitesi (kWh) <output id="o-bt"></output><input type="range" id="m-bt" min="0" max="30" step="1"></label>
+      <label class="f">Mevsim<select id="m-season"><option value="172">Yaz · 21 Haziran</option><option value="80">İlkbahar · 21 Mart</option><option value="264">Sonbahar · 21 Eylül</option><option value="355">Kış · 21 Aralık</option><option value="custom" hidden>Özel gün</option></select></label>
+      <label class="f">Gün sayısı <output id="o-days"></output><input type="range" id="m-days" min="1" max="7" step="1"></label>
+      <label class="f">Perakende (TL/kWh) <output id="o-retail"></output><input type="range" id="m-retail" min="1.5" max="8" step="0.1"></label>
+      <label class="f">Geri alım (TL/kWh) <output id="o-feed"></output><input type="range" id="m-feed" min="0" max="3" step="0.05"></label>
+      <label class="f">Seed<input type="number" id="m-seed"></label>
+      <p class="note" id="m-note"></p>
+    </aside>
     <div class="panel stack">
       <div class="row">
         <button class="btn primary" type="button" id="play" aria-label="Oynat">▶ Oynat</button>
@@ -309,7 +256,7 @@ details.more summary { cursor: pointer; font-weight: 600; }
       <div id="sim-scene" class="scene-wrap"></div>
       <div class="ticker" id="ticker"></div>
     </div>
-    <div class="stack">
+    <div class="stack side">
       <div class="panel" id="detail"></div>
       <div class="panel">
         <div class="row"><h3>Emir defteri</h3><span class="spacer"></span><span class="note" id="book-note"></span></div>
@@ -342,8 +289,7 @@ details.more summary { cursor: pointer; font-weight: 600; }
 <section class="view" id="v-sonuclar" hidden>
   <div>
     <div class="eyebrow" id="res-scen-name"></div>
-    <h2 style="margin-top:4px">P2P pazar, pazarsız duruma göre ne kazandırıyor?</h2>
-    <p class="lede" style="margin-top:8px">Aynı evler, aynı hava, aynı tüketim iki kez koşulur. Birinde komşular birbirine satar (CDA), diğerinde her şey şebekeye gider (baseline). KPI tanımları repodaki <span class="mono">microgrid/metrics.py</span> ile aynıdır.</p>
+    <h2 style="margin-top:4px">P2P pazar ve pazarsız karşılaştırma</h2>
   </div>
   <div class="kpis" id="kpis"></div>
   <div class="panel">
@@ -353,18 +299,8 @@ details.more summary { cursor: pointer; font-weight: 600; }
   </div>
   <div class="panel">
     <h3>Hane bazında fatura</h3>
-    <p class="note">Fatura = ödenen − alınan (TL). Negatif değer, evin enerji satarak para kazandığı anlamına gelir.</p>
+    <p class="note">Fatura = ödenen − alınan (TL). Negatif değer net kazanç demektir.</p>
     <div class="scroll-x" style="margin-top:8px"><table id="bills"></table></div>
-  </div>
-  <div class="panel">
-    <h3>Python modelinin ölçtüğü (referans)</h3>
-    <p class="note">Repodaki <span class="mono">experiments/analyze.py</span> çıktısı, faz6 dalındaki README. 10 ajan, %60 prosumer, 3 gün, 8 seed. Bu sayfadaki simülasyon aynı kuralların JavaScript kopyasıdır; rastgele sayı üreteci farklı olduğu için rakamlar yakın çıkar, birebir aynı çıkmaz.</p>
-    <div class="scroll-x" style="margin-top:8px"><table>
-      <thead><tr><th>Mevsim</th><th class="n">Bağımlılık baseline → P2P</th><th class="n">Azalma</th><th class="n">Talep karşılama</th><th class="n">Tasarruf (TL / 3 gün)</th></tr></thead>
-      <tbody>
-        <tr><td>Yaz (gün 172)</td><td class="n">%43.4 → %22.7</td><td class="n">%47.7 ± 1.6</td><td class="n">0.477</td><td class="n">96.0 ± 7.9</td></tr>
-        <tr><td>Kış (gün 355)</td><td class="n">%64.4 → %58.0</td><td class="n">%10.0 ± 0.6</td><td class="n">0.100</td><td class="n">29.7 ± 2.4</td></tr>
-      </tbody></table></div>
   </div>
 </section>
 
@@ -372,8 +308,7 @@ details.more summary { cursor: pointer; font-weight: 600; }
 <section class="view" id="v-veri" hidden>
   <div>
     <div class="eyebrow">Şimdiki ve gelecek senaryolar</div>
-    <h2 style="margin-top:4px">Veri yönetimi</h2>
-    <p class="lede" style="margin-top:8px">Evleri, panelleri, bataryaları, tarifeyi ve mevsimi buradan düzenle. Her değişiklik simülasyonu ve sonuçları hemen yeniden hesaplar. Gelecekte katılacak evler için <b>katılım günü</b> gir; o güne kadar ev pazarda yer almaz.</p>
+    <h2 style="margin-top:4px">Veri</h2>
   </div>
   <div class="grid2 grid-data">
     <div class="stack">
@@ -432,7 +367,7 @@ details.more summary { cursor: pointer; font-weight: 600; }
             <label class="f">PV tepe gücü (kW)<input id="g-pv" type="number" min="0.5" max="20" step="0.5" value="5"></label>
             <label class="f">Batarya (kWh)<input id="g-bt" type="number" min="0" max="40" step="1" value="10"></label>
           </div>
-          <p class="note" style="margin-top:6px">PV gücü tepe × U(0.8, 1.2), tüketim ölçeği U(0.7, 1.3) ile çekilir, <span class="mono">model.py</span> ile aynı.</p>
+          <p class="note" style="margin-top:6px">PV gücü tepe × U(0.8, 1.2), tüketim ölçeği U(0.7, 1.3).</p>
           <div class="row" style="margin-top:8px"><button class="btn" type="button" id="gen">Evleri yeniden oluştur</button></div>
         </details>
       </div>
@@ -471,7 +406,7 @@ details.more summary { cursor: pointer; font-weight: 600; }
 
       <div class="panel stack">
         <h3>Gerçek profil (CSV)</h3>
-        <p class="note">Repodaki ortak format: <span class="mono">timestamp,household_id,pv_kw,load_kw</span>, 15 dakikalık satırlar (<span class="mono">data/sample/profiles_sample.csv</span> gibi). Kimliği tablodaki <b>Kimlik</b> sütunuyla eşleşen ev dosyadaki seriyi kullanır, diğerleri sentetik profilde kalır.</p>
+        <p class="note">Format: <span class="mono">timestamp,household_id,pv_kw,load_kw</span>, 15 dakikalık satırlar. Kimliği eşleşen ev dosyadaki seriyi kullanır.</p>
         <textarea class="paste" id="csv-text" placeholder="timestamp,household_id,pv_kw,load_kw&#10;2024-06-21 00:00:00,H01,0.0,0.0951"></textarea>
         <div class="row">
           <button class="btn" type="button" id="csv-load">Profili uygula</button>
@@ -697,8 +632,8 @@ function genHouseholds(np, nc, pvPeak, batt, seed, startNo = 1, joinDay = 1) {
   return out;
 }
 const PRESETS = [
-  { pid: "p-yaz", name: "Faz 6 varsayılanı · yaz", kind: "simdiki", note: "6 prosumer + 4 consumer, 5 kW PV, 10 kWh batarya, 21 Haziran.", config: DEFAULT_CONFIG(), households: genHouseholds(6, 4, 5, 10, 42) },
-  { pid: "p-kis", name: "Faz 6 varsayılanı · kış", kind: "simdiki", note: "Aynı 10 ev, 21 Aralık: kısa ve zayıf güneş.", config: Object.assign(DEFAULT_CONFIG(), { startDay: 355 }), households: genHouseholds(6, 4, 5, 10, 42) },
+  { pid: "p-yaz", name: "Varsayılan topluluk · yaz", kind: "simdiki", note: "6 prosumer + 4 consumer, 5 kW PV, 10 kWh batarya, 21 Haziran.", config: DEFAULT_CONFIG(), households: genHouseholds(6, 4, 5, 10, 42) },
+  { pid: "p-kis", name: "Varsayılan topluluk · kış", kind: "simdiki", note: "Aynı 10 ev, 21 Aralık: kısa ve zayıf güneş.", config: Object.assign(DEFAULT_CONFIG(), { startDay: 355 }), households: genHouseholds(6, 4, 5, 10, 42) },
   { pid: "p-2027", name: "2027 genişleme planı", kind: "gelecek", note: "Bugünkü 10 eve 2. gün 4 yeni prosumer (8 kW, 13,5 kWh), 3. gün 2 consumer katılıyor.", config: Object.assign(DEFAULT_CONFIG(), { days: 4, startDay: 120 }),
     households: [...genHouseholds(6, 4, 5, 10, 42), ...genHouseholds(4, 0, 8, 13.5, 7, 11, 2), ...genHouseholds(0, 2, 5, 0, 9, 15, 3)] },
 ];
@@ -773,7 +708,7 @@ function recompute(keepTime = true) {
 }
 const run = () => S.runs[S.backend];
 function timeLabel(t) { const spd = run().spd, d = Math.floor(t / spd) + 1, m = Math.round((t % spd) * 1440 / spd); return "Gün " + d + " · " + String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
-function scenLabel() { const c = S.sc.config; return (S.sc.kind === "gelecek" ? "Gelecek · " : "Şimdiki · ") + S.sc.name + " · " + dateLabel(c.startDay) + "'dan itibaren " + c.days + " gün"; }
+function scenLabel() { const c = S.sc.config; return (S.sc.kind === "gelecek" ? "Gelecek · " : "Şimdiki · ") + S.sc.name + " · " + "başlangıç " + dateLabel(c.startDay) + " · " + c.days + " gün"; }
 
 /* ================= Community scene (SVG) ================= */
 function buildScene(host, opts = {}) {
@@ -827,7 +762,7 @@ function buildScene(host, opts = {}) {
   return { svg, houses, gridLine, gv, sun, sunT, mPrice };
 }
 let scenes = [];
-function buildScenes() { scenes = [buildScene($("#hero-scene"), { compact: true }), buildScene($("#sim-scene"))]; }
+function buildScenes() { scenes = [buildScene($("#sim-scene"))]; }
 function updateScene(sc, t) {
   const r = run(), st = r.steps[t];
   let maxQ = 0.05; for (const a of st.ag) if (a) maxQ = Math.max(maxQ, Math.abs(a.res));
@@ -914,13 +849,12 @@ function renderStep() {
   $("#trades").innerHTML = st.trades.map((tr) => `<li><span>${esc(name(tr.s))} → ${esc(name(tr.b))}</span><span class="num">${fmt(tr.q, 3)} kWh · ${fmt(tr.p, 2)} TL</span></li>`).join("")
     || `<li class="note">${S.backend === "logging" ? "Baseline koşusunda yerel işlem yapılmaz; tüm açık ve fazla şebekeye gider." : "Bu adımda eşleşme yok. Gece herkes alıcıdır, satıcı yoksa işlem olmaz."}</li>`;
   renderDetail();
-  if (location.hash === "#mantik" || !location.hash) renderStages();
 }
 function renderDetail() {
   const r = run(), st = r.steps[S.t], host = $("#detail");
   if (S.sel == null) {
     const nS = st.orders.filter((o) => o.side === "sell").length, nB = st.orders.length - nS;
-    host.innerHTML = `<h3>Bu an</h3><p class="note" style="margin-top:6px">${nS} ev satıyor, ${nB} ev alıyor, ${st.n} işlem eşleşti. Bir eve tıklayarak o evin kararını adım adım görebilirsin.</p>
+    host.innerHTML = `<h3>Bu an</h3><p class="note" style="margin-top:6px">${nS} ev satıyor, ${nB} ev alıyor, ${st.n} işlem eşleşti. Ayrıntı için bir eve tıkla.</p>
       <div class="ticker" style="margin-top:12px;grid-template-columns:repeat(2,minmax(0,1fr))"><div class="tick"><span>Ort. P2P fiyatı</span><b>${st.avgP != null ? fmt(st.avgP, 2) + " TL/kWh" : "–"}</b></div><div class="tick"><span>Ort. batarya doluluğu</span><b>${st.soc != null ? pct(st.soc, 0) : "–"}</b></div></div>`;
     return;
   }
@@ -935,69 +869,6 @@ function renderDetail() {
   $("#desel").onclick = () => selectHouse(S.sel);
 }
 
-/* ================= Render: how it works ================= */
-function exampleStep() {
-  const r = run();
-  if (S.exHour === "cur") return S.t;
-  const base = Math.floor(S.t / r.spd) * r.spd;
-  return Math.min(r.T - 1, base + Math.round(+S.exHour * r.spd / 24));
-}
-function renderStages() {
-  const r = S.runs.cda, t = exampleStep(), st = r.steps[t];
-  // pick a representative household: a prosumer with battery if one is active, else first active
-  let idx = st.ag.findIndex((a, i) => a && r.agents[i].hasBatt && a.side);
-  if (idx < 0) idx = st.ag.findIndex((a) => a && a.side); if (idx < 0) idx = st.ag.findIndex((a) => a);
-  const a = st.ag[idx], meta = r.agents[idx], cfg = S.sc.config;
-  $("#ex-caption").textContent = `Örnek: ${timeLabel(t)}, ${meta ? meta.name : "–"}. Rakamlar bu sayfadaki simülasyondan, P2P koşusundan.`;
-  const band = cfg.retail - cfg.feedIn;
-  let s1 = `üretim  ${fmt(a.g, 3)} kWh\ntüketim ${fmt(a.c, 3)} kWh\nnet     ${fmt(a.net, 3)} kWh`;
-  if (meta.hasBatt) s1 += `\ns = ${fmt(a.s, 2)} (adım başı doluluk)\nbatarya ${a.flow >= 0 ? "şarj" : "deşarj"} ${fmt(Math.abs(a.flow), 3)}\npazara  ${fmt(a.res, 3)} kWh`;
-  else s1 += `\nbatarya yok\npazara  ${fmt(a.res, 3)} kWh`;
-  let s1p = a.side === "sell" ? `ask = ${fmt(cfg.feedIn, 2)} + ${fmt(cfg.sellMargin, 2)}×${meta.hasBatt ? "(1−s)" : "1"}×${fmt(band, 2)}\n    = ${fmt(a.price, 2)} TL/kWh` : a.side === "buy" ? `bid = ${fmt(cfg.retail, 2)} − ${fmt(cfg.buyMargin, 2)}×${meta.hasBatt ? "s" : "1"}×${fmt(band, 2)}\n    = ${fmt(a.price, 2)} TL/kWh` : "emir yok (|net| < 0,01)";
-  const nS = st.orders.filter((o) => o.side === "sell"), nB = st.orders.filter((o) => o.side === "buy");
-  const sumS = nS.reduce((x, o) => x + o.q, 0), sumB = nB.reduce((x, o) => x + o.q, 0);
-  const s2 = `${nS.length} satış  ${fmt(sumS, 3)} kWh\n${nB.length} alış   ${fmt(sumB, 3)} kWh\n${st.n} eşleşme  ${fmt(st.local, 3)} kWh` + (st.avgP != null ? `\nort. fiyat ${fmt(st.avgP, 2)} TL` : "");
-  const sb = st.ag.filter((x) => x && x.applied).length;
-  const s3 = `${sb} batarya uygulandı\n15 × 1 dk alt adım\nyeni SoC ${meta.hasBatt ? pct(a.soc, 0) : "–"}\nyedek şebeke ${fmt(st.fbI + st.fbE, 4)} kWh`;
-  const s4 = `şebekeden alım ${fmt(st.imp, 3)} kWh\nşebekeye satış ${fmt(st.exp, 3)} kWh\n${meta.name} bakiyesi\n${fmt(a.cashBefore, 2)} → ${fmt(a.cash, 2)} TL`;
-  const card = (k, title, p, calc) => `<article class="stage"><span class="k">${k}</span><h3>${title}</h3><p>${p}</p><div class="calc">${esc(calc)}</div></article>`;
-  $("#stages").innerHTML =
-    card("1 · AJAN KARARI · Mesa", "Ev ne kadar fazla ya da açık var, hesaplar", "Net = üretim − tüketim. Bataryası olan ev netin bir payını bataryaya ayırır: doluluk s ise fazlanın (1−s) kadarını şarj eder, açığın s kadarını deşarjla karşılar. Kalan miktar fiyatla birlikte emir olur.", s1 + "\n\n" + s1p) +
-    card("2 · PAZAR · CDA", "Sürekli çift taraflı açık artırma", "Emirler rastgele sırayla gelir. Her yeni emirde en yüksek alış en düşük satışla karşılaştırılır; alış ≥ satış ise eşleşir, fiyat ikisinin ortasıdır. ZeroMQ sürümünde her düğüm bunu kendi kopyasında yapar.", s2) +
-    card("3 · BATARYA FİZİĞİ · SimPy", "Plan dakika dakika uygulanır", "Pazar kapandıktan sonra SimPy her bataryanın planını 1 dakikalık alt adımlarla uygular, güç sınırını ve SoC penceresini (%10–%95) korur, kapasite kaybını işler. Uygulanamayan kısım şebekeye düşer.", s3) +
-    card("4 · ÖDEME VE KAYIT", "Eşleşmeyen enerji şebekeye gider", `Yerel işlemler eşleşme fiyatından ödenir. Kalan açık perakendeden (${fmt(cfg.retail, 2)} TL) alınır, kalan fazla geri alım tarifesinden (${fmt(cfg.feedIn, 2)} TL) satılır. Adım kaydedilir.`, s4);
-  renderBand(st, cfg);
-}
-function renderBand(st, cfg) {
-  const host = $("#band"); host.textContent = "";
-  const W = 600, H = 150, L = 20, R = 20;
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Fiyat bandı" }, host);
-  const lo = cfg.feedIn - 0.3, hi = cfg.retail + 0.3, x = (p) => L + (W - L - R) * (p - lo) / (hi - lo);
-  svgEl("rect", { x: x(cfg.feedIn), y: 52, width: x(cfg.retail) - x(cfg.feedIn), height: 46, fill: "var(--p2p)", "fill-opacity": 0.09, stroke: "var(--line)" }, svg);
-  for (const [p, l] of [[cfg.feedIn, "Geri alım"], [cfg.retail, "Perakende"]]) {
-    svgEl("line", { x1: x(p), x2: x(p), y1: 40, y2: 110, stroke: "var(--grid)", "stroke-width": 1.5 }, svg);
-    const t1 = svgEl("text", { x: x(p), y: 30, "text-anchor": "middle" }, svg); t1.textContent = l;
-    const t2 = svgEl("text", { x: x(p), y: 126, "text-anchor": "middle" }, svg); t2.textContent = fmt(p, 2) + " TL";
-  }
-  for (const o of st.orders) svgEl("line", { x1: x(o.p), x2: x(o.p), y1: o.side === "sell" ? 56 : 76, y2: o.side === "sell" ? 74 : 94, stroke: o.side === "sell" ? "var(--p2p)" : "var(--load)", "stroke-width": 3, "stroke-opacity": 0.8 }, svg);
-  for (const tr of st.trades) svgEl("circle", { cx: x(tr.p), cy: 75, r: 3.5, fill: "var(--ink)" }, svg);
-  const cap = svgEl("text", { x: W / 2, y: 146, "text-anchor": "middle" }, svg);
-  cap.textContent = st.orders.length ? `${timeLabel(st.t)}: ${st.orders.length} emir, ${st.n} eşleşme` : `${timeLabel(st.t)}: emir yok`;
-}
-function renderMesh() {
-  const host = $("#mesh"); host.textContent = "";
-  const W = 420, H = 200, n = 6, cx = W / 2, cy = H / 2 + 4;
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Eşler arası ağ" }, host);
-  const pts = Array.from({ length: n }, (_, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [cx + 150 * Math.cos(a), cy + 78 * Math.sin(a)]; });
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) svgEl("line", { x1: pts[i][0], y1: pts[i][1], x2: pts[j][0], y2: pts[j][1], stroke: "var(--line)", "stroke-width": 1 }, svg);
-  svgEl("path", { d: `M${pts[1][0]} ${pts[1][1]} L${pts[4][0]} ${pts[4][1]}`, class: "flow on", stroke: "var(--p2p)", "stroke-width": 2.2 }, svg);
-  pts.forEach(([x, y], i) => {
-    svgEl("rect", { x: x - 30, y: y - 15, width: 60, height: 30, rx: 6, fill: "var(--surface)", stroke: i === 1 || i === 4 ? "var(--p2p)" : "var(--muted)" }, svg);
-    const t = svgEl("text", { x, y: y - 1, "text-anchor": "middle", "font-size": 10, style: "fill:var(--ink)" }, svg); t.textContent = "Düğüm " + (i + 1);
-    const t2 = svgEl("text", { x, y: y + 10, "text-anchor": "middle", "font-size": 8.5 }, svg); t2.textContent = "CDA kopyası";
-  });
-  const lab = svgEl("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 10, style: "fill:var(--p2p)" }, svg); lab.textContent = "TRADE ✓";
-}
 
 /* ================= Render: results ================= */
 function renderResults() {
@@ -1006,7 +877,7 @@ function renderResults() {
   const red = a.dep > 0 ? (a.dep - b.dep) / a.dep : NaN, save = a.cost - b.cost;
   const tiles = [
     ["Şebeke bağımlılığı", pct(b.dep), `pazarsız ${pct(a.dep)} → P2P ${pct(b.dep)}`],
-    ["Bağımlılıktaki azalma", pct(red), "PSD hedefi: belirgin azalma"],
+    ["Bağımlılıktaki azalma", pct(red), "pazarsız duruma göre"],
     ["Topluluk tasarrufu", fmt(save, 1) + " TL", `${S.sc.config.days} günde, fatura ${fmt(a.cost, 0)} → ${fmt(b.cost, 0)} TL`],
     ["Talep karşılama oranı", fmt(b.fill, 3), "yerel kWh / alış emri hacmi"],
     ["Yerel ticaret", fmt(b.local, 1) + " kWh", `${b.n.toLocaleString("tr-TR")} işlem · ort. ${fmt(b.avgP, 2)} TL/kWh`],
@@ -1129,17 +1000,67 @@ function applyCsv(text) {
   catch (e) { $("#csv-status").textContent = e.message; toast(e.message); }
 }
 
+/* ================= Model parameter sidebar ================= */
+function hhSummary() {
+  const hs = S.sc.households, pros = hs.filter((x) => x.type === "prosumer"), cons = hs.length - pros.length;
+  const avg = (a, k) => a.length ? a.reduce((x, y) => x + (+y[k] || 0), 0) / a.length : 0;
+  return { np: pros.length, nc: cons, pv: Math.round(avg(pros, "pvKwp") * 2) / 2 || 5, bt: Math.round(avg(pros, "battKwh")) };
+}
+function syncParams() {
+  const h = hhSummary(), c = S.sc.config;
+  const set = (id, v, txt) => { $("#m-" + id).value = v; $("#o-" + id).textContent = txt; };
+  set("np", h.np, h.np); set("nc", h.nc, h.nc); set("pv", h.pv, fmt(h.pv, 1)); set("bt", h.bt, h.bt);
+  set("days", c.days, c.days); set("retail", c.retail, fmt(c.retail, 2)); set("feed", c.feedIn, fmt(c.feedIn, 2));
+  $("#m-seed").value = c.seed;
+  const known = ["172", "80", "264", "355"].includes(String(c.startDay));
+  const sel = $("#m-season"), opt = sel.querySelector('option[value="custom"]');
+  opt.hidden = known; opt.textContent = "Özel · " + dateLabel(c.startDay); sel.value = known ? String(c.startDay) : "custom";
+  const fut = S.sc.households.filter((x) => (+x.joinDay || 1) > 1).length;
+  $("#m-note").textContent = fut ? `${fut} ev sonraki günlerde katılıyor. Ev sayısı, PV veya bataryayı değiştirmek evleri yeniden oluşturur.` : "Ev sayısı, PV veya bataryayı değiştirmek evleri yeniden oluşturur. Tek tek düzenleme için Veri sekmesi.";
+}
+function onHouseSlider() {
+  const np = +$("#m-np").value, nc = +$("#m-nc").value;
+  if (np + nc < 1) { toast("En az bir ev gerekli."); syncParams(); return; }
+  S.sc.households = genHouseholds(np, nc, +$("#m-pv").value, +$("#m-bt").value, S.sc.config.seed);
+  renderHouseholds(); recompute(true); fillConfigInputs();
+}
+function onConfigSlider() {
+  const c = S.sc.config;
+  c.days = +$("#m-days").value; c.retail = +$("#m-retail").value; c.feedIn = +$("#m-feed").value;
+  const sd = $("#m-season").value; if (sd !== "custom") c.startDay = +sd;
+  const seed = parseInt($("#m-seed").value, 10); if (isFinite(seed)) c.seed = seed;
+  if (c.retail <= c.feedIn) { c.feedIn = Math.max(0, +(c.retail - 0.1).toFixed(2)); toast("Geri alım fiyatı perakendenin altında kalmalı."); }
+  fillConfigInputs(); recompute(true);
+}
+function fillConfigInputs() {
+  for (const [id, k] of CFG_FIELDS) $("#" + id).value = S.sc.config[k];
+}
+function debounced(fn) { let tm = null; return () => { clearTimeout(tm); tm = setTimeout(fn, 180); }; }
+function wireParams() {
+  for (const id of ["np", "nc", "pv", "bt"]) {
+    const el = $("#m-" + id);
+    el.addEventListener("input", () => { $("#o-" + id).textContent = id === "pv" ? fmt(+el.value, 1) : el.value; });
+    el.addEventListener("change", onHouseSlider);
+  }
+  for (const id of ["days", "retail", "feed"]) {
+    const el = $("#m-" + id);
+    el.addEventListener("input", () => { $("#o-" + id).textContent = id === "days" ? el.value : fmt(+el.value, 2); });
+    el.addEventListener("change", onConfigSlider);
+  }
+  $("#m-season").addEventListener("change", onConfigSlider);
+  $("#m-seed").addEventListener("change", onConfigSlider);
+}
+
 /* ================= Routing, playback, wiring ================= */
-const VIEWS = ["mantik", "simulasyon", "sonuclar", "veri"];
+const VIEWS = ["simulasyon", "sonuclar", "veri"];
 function route() {
-  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "mantik";
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "simulasyon";
   for (const x of VIEWS) $("#v-" + x).hidden = x !== v;
   $$(".tabs a").forEach((a) => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  if (v === "mantik") renderStages();
 }
 function renderAll() {
   $("#sim-scen-name").textContent = scenLabel();
-  buildCharts(); renderStep(); renderResults(); renderStages();
+  buildCharts(); renderStep(); renderResults(); syncParams();
 }
 let lastTs = 0, acc = 0;
 function loop(ts) {
@@ -1159,7 +1080,6 @@ function wire() {
   $("#scrub").addEventListener("input", (e) => seek(+e.target.value));
   $$("#speed button").forEach((b) => b.onclick = () => { S.speed = +b.dataset.s; $$("#speed button").forEach((x) => x.setAttribute("aria-pressed", x === b)); });
   $("#be-cda").onclick = () => setBackend("cda"); $("#be-log").onclick = () => setBackend("logging");
-  $$("#ex-pick button").forEach((b) => b.onclick = () => { S.exHour = b.dataset.h; $$("#ex-pick button").forEach((x) => x.setAttribute("aria-pressed", x === b)); renderStages(); });
   for (const [id] of [...CFG_FIELDS, ...BAT_FIELDS]) $("#" + id).addEventListener("change", readConfig);
   $$("#season-quick button").forEach((b) => b.onclick = () => { $("#c-start").value = b.dataset.d; readConfig(); toast("Başlangıç: " + dateLabel(+b.dataset.d)); });
   $("#add-p").onclick = () => { const k = nextId(); S.sc.households.push({ id: "H" + String(k).padStart(2, "0"), name: "Prosumer-" + k, type: "prosumer", pvKwp: 5, loadScale: 1, battKwh: 10, joinDay: 1, active: true }); renderHouseholds(); scheduleRecompute(); };
@@ -1178,7 +1098,7 @@ function wire() {
 }
 
 wire();
-renderMesh();
+wireParams();
 loadScenario(PRESETS[0]);
 route();
 store.init();
