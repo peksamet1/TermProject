@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+</head>
+<body>
+<title>Mikroşebeke Enerji Pazarı</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a control-room console. Sticky tab bar, then one working surface per tab; the community map is the recurring centrepiece. */
+:root {
+  --bg: #eef1ed;
+  --surface: #ffffff;
+  --surface-2: #e3e8e2;
+  --ink: #15202a;
+  --muted: #56636c;
+  --line: #cfd6cf;
+  --sun: #c98a00;
+  --load: #c8463c;
+  --p2p: #0d8578;
+  --batt: #7556c9;
+  --grid: #485669;
+  --accent: #0d8578;
+  --focus: #2f6fdd;
+  --warn-bg: #fff3d6;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1418; --surface: #161f25; --surface-2: #1e2a31; --ink: #e4ebe8; --muted: #93a1a9;
+    --line: #2a3841; --sun: #f0b53a; --load: #ef7268; --p2p: #34c3b1; --batt: #a68cf2; --grid: #9babbe;
+    --accent: #34c3b1; --focus: #7aa8ff; --warn-bg: #3a3118; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1418; --surface: #161f25; --surface-2: #1e2a31; --ink: #e4ebe8; --muted: #93a1a9;
+  --line: #2a3841; --sun: #f0b53a; --load: #ef7268; --p2p: #34c3b1; --batt: #a68cf2; --grid: #9babbe;
+  --accent: #34c3b1; --focus: #7aa8ff; --warn-bg: #3a3118; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--surface); }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 700; text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: 1.35rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; letter-spacing: -0.015em; }
+h3 { font-size: 1.08rem; }
+p { margin: 0; }
+.num, td.n, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+a { color: var(--accent); }
+
+.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.top-in { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 10px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand svg { flex: none; }
+.brand small { display: block; color: var(--muted); font-size: 0.78rem; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; flex: 1 1 auto; scrollbar-width: none; }
+.tabs a:first-child { margin-left: auto; }
+.tabs a { white-space: nowrap; text-decoration: none; color: var(--muted); padding: 10px 12px 11px; border-bottom: 2px solid transparent; font-weight: 500; }
+.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+.tabs a:hover { color: var(--ink); }
+
+main { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px 64px; }
+section.view { display: grid; gap: 22px; }
+.lede { max-width: 68ch; color: var(--muted); font-size: 1.02rem; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; min-width: 0; }
+.panel h3 + * { margin-top: 10px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.stack { display: grid; gap: 12px; align-content: start; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.spacer { flex: 1; }
+
+.grid-data { grid-template-columns: minmax(0, 0.62fr) minmax(0, 1.6fr); }
+.note { overflow-wrap: anywhere; }
+@media (max-width: 900px) { .grid2, .grid3, .grid-data { grid-template-columns: minmax(0, 1fr); } }
+
+.btn { text-decoration: none; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 12px; cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: 0.88; }
+.btn.danger { color: var(--load); }
+.btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 6px 11px; cursor: pointer; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+label.f { display: grid; gap: 3px; font-size: 0.82rem; color: var(--muted); }
+label.f input, label.f select, label.f textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color: var(--ink); width: 100%; min-width: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; padding: 2px 8px; border-radius: 99px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.chip.sell { background: color-mix(in srgb, var(--p2p) 16%, transparent); color: var(--p2p); }
+.chip.buy { background: color-mix(in srgb, var(--load) 16%, transparent); color: var(--load); }
+.chip.future { background: color-mix(in srgb, var(--batt) 16%, transparent); color: var(--batt); }
+.chip.now { background: color-mix(in srgb, var(--sun) 18%, transparent); color: var(--sun); }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.note { font-size: 0.84rem; color: var(--muted); }
+.warnbox { background: var(--warn-bg); border-radius: 8px; padding: 10px 12px; font-size: 0.86rem; }
+.scroll-x { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td.n, th.n { text-align: right; }
+tr:last-child td { border-bottom: 0; }
+
+/* Hero */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 28px; align-items: center; }
+.hero h2 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); }
+.hero .lede { margin-top: 12px; }
+@media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); } }
+.stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; counter-reset: st; }
+.stage { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.stage .k { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); letter-spacing: 0.06em; }
+.stage h3 { font-size: 1.02rem; }
+.stage p { font-size: 0.88rem; color: var(--muted); }
+.stage .calc { font-family: var(--font-mono); font-size: 0.78rem; background: var(--bg); border-radius: 7px; padding: 8px 10px; line-height: 1.6; overflow-x: auto; white-space: pre; color: var(--ink); }
+@media (max-width: 1000px) { .stages { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .stages { grid-template-columns: minmax(0, 1fr); } }
+
+/* Scene */
+.scene-wrap { position: relative; }
+svg.scene { width: 100%; height: auto; display: block; }
+svg.scene text { font-family: var(--font-body); fill: var(--muted); }
+.flow { fill: none; stroke-linecap: round; }
+.flow.on { stroke-dasharray: 5 9; animation: dash 0.9s linear infinite; }
+.flow.rev { animation-direction: reverse; }
+@keyframes dash { to { stroke-dashoffset: -14; } }
+@media (prefers-reduced-motion: reduce) { .flow.on { animation: none; } }
+.house { cursor: pointer; }
+.house:focus-visible rect.hl { stroke: var(--focus); stroke-width: 2; }
+.clock { font-family: var(--font-mono); font-size: 1.5rem; font-weight: 500; }
+.ticker { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.tick { display: grid; gap: 2px; }
+.tick b { font-family: var(--font-mono); font-size: 1.08rem; font-weight: 500; }
+.tick span { font-size: 0.74rem; color: var(--muted); }
+@media (max-width: 560px) { .ticker { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.book { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; font-size: 0.82rem; }
+.book ol { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 3px; max-height: 210px; overflow-y: auto; }
+.book li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; padding: 3px 6px; border-radius: 5px; background: var(--bg); }
+.book li .num { white-space: nowrap; }
+.trades { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; font-size: 0.82rem; max-height: 180px; overflow-y: auto; }
+.trades li { display: flex; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+
+/* KPI */
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; display: grid; gap: 4px; }
+.kpi .v { font-family: var(--font-display); font-size: 1.7rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi .l { font-size: 0.8rem; color: var(--muted); }
+.kpi .s { font-family: var(--font-mono); font-size: 0.76rem; color: var(--muted); }
+
+/* Charts */
+svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
+svg.chart text { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); }
+svg.chart .gridl { stroke: var(--line); stroke-width: 1; }
+svg.chart .cursor { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; }
+
+/* Data editor */
+.scen-list { display: grid; gap: 6px; }
+.scen { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 9px 11px; cursor: pointer; display: grid; gap: 3px; }
+.scen:hover { background: var(--surface-2); }
+.scen[aria-current="true"] { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--ink); }
+.scen .t { font-weight: 600; }
+.scen .m { font-size: 0.76rem; color: var(--muted); }
+table.edit input, table.edit select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; width: 100%; min-width: 64px; color: var(--ink); }
+table.edit input[type="checkbox"] { width: auto; min-width: 0; }
+table.edit td { padding: 4px 5px; }
+.iconbtn { border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 4px 6px; border-radius: 6px; }
+.iconbtn:hover { background: var(--surface-2); color: var(--load); }
+textarea.paste { width: 100%; min-height: 110px; font-family: var(--font-mono); font-size: 0.78rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; color: var(--ink); }
+.toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 8px; font-size: 0.88rem; z-index: 50; max-width: calc(100vw - 32px); }
+details.more summary { cursor: pointer; font-weight: 600; }
+.phases { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.phase { border-top: 3px solid var(--line); padding-top: 8px; display: grid; gap: 2px; font-size: 0.82rem; }
+.phase.done { border-top-color: var(--p2p); }
+.phase.wip { border-top-color: var(--sun); }
+.phase b { font-family: var(--font-display); font-size: 0.95rem; }
+.phase span { color: var(--muted); }
+@media (max-width: 900px) { .phases { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="none" stroke="var(--line)" stroke-width="2"></circle><circle cx="15" cy="4" r="3.2" fill="var(--sun)"></circle><circle cx="25" cy="20" r="3.2" fill="var(--p2p)"></circle><circle cx="5" cy="20" r="3.2" fill="var(--batt)"></circle><circle cx="15" cy="15" r="3.6" fill="var(--ink)"></circle></svg>
+      <div><h1>Mikroşebeke Enerji Pazarı</h1><small>Merkeziyetsiz P2P enerji paylaşımı ve ticareti</small></div>
+    </div>
+    <nav class="tabs" aria-label="Bölümler">
+      <a href="#mantik" data-view="mantik">Nasıl çalışır</a>
+      <a href="#simulasyon" data-view="simulasyon">Canlı simülasyon</a>
+      <a href="#sonuclar" data-view="sonuclar">Sonuçlar</a>
+      <a href="#veri" data-view="veri">Veri yönetimi</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<!-- ============ NASIL ÇALIŞIR ============ -->
+<section class="view" id="v-mantik">
+  <div class="hero">
+    <div>
+      <div class="eyebrow">Bitirme projesi · Bilgisayar Mühendisliği</div>
+      <h2>Komşular fazla güneş enerjisini şebekeye ucuza satmak yerine birbirine satıyor.</h2>
+      <p class="lede">Her ev bir yazılım ajanı. Her 15 dakikada ajan kendi üretimini ve tüketimini ölçer, bataryasına ne kadar ayıracağına karar verir, kalanı yerel pazara emir olarak gönderir. Alış teklifi satış teklifini karşılarsa iki komşu anlaşır. Eşleşmeyen enerji en son dış şebekeye gider.</p>
+      <div class="row" style="margin-top:16px">
+        <a class="btn primary" href="#simulasyon">Simülasyonu izle</a>
+        <a class="btn" href="#veri">Kendi verini gir</a>
+      </div>
+    </div>
+    <div class="panel" style="padding:10px">
+      <div id="hero-scene" class="scene-wrap"></div>
+      <div class="legend" style="padding:4px 8px 6px">
+        <span><i class="dot" style="background:var(--p2p)"></i>Satış (fazla)</span>
+        <span><i class="dot" style="background:var(--load)"></i>Alış (açık)</span>
+        <span><i class="dot" style="background:var(--batt)"></i>Batarya doluluğu</span>
+        <span><i class="dot" style="background:var(--grid)"></i>Dış şebeke</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="row">
+      <div>
+        <div class="eyebrow">Bir simülasyon adımı = 15 dakika, dört aşama, hep bu sırayla</div>
+        <h2 style="margin-top:4px">Bir adımın içinde ne oluyor?</h2>
+      </div>
+      <span class="spacer"></span>
+      <div class="seg" id="ex-pick" role="group" aria-label="Örnek an">
+        <button type="button" data-h="13" aria-pressed="true">Öğle 13:00</button>
+        <button type="button" data-h="20">Akşam 20:00</button>
+        <button type="button" data-h="cur">Simülasyondaki an</button>
+      </div>
+    </div>
+    <p class="note" id="ex-caption"></p>
+    <div class="stages" id="stages"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h3>Fiyat bandı: neden iki taraf da kazanıyor?</h3>
+      <p class="note">Şebekeye satarken eve <b>geri alım tarifesi</b> ödenir, şebekeden alırken <b>perakende tarife</b> ödenir. Yerel ticaret bu iki fiyatın arasında olduğu sürece satıcı şebekeden fazla, alıcı şebekeden az öder. Ajanın fiyatı batarya doluluğuna göre kayar: dolu batarya ucuza satar, boş batarya perakendeye yakın teklif verir.</p>
+      <div id="band"></div>
+      <div class="legend"><span><i class="dot" style="background:var(--p2p)"></i>Satış teklifi (ask)</span><span><i class="dot" style="background:var(--load)"></i>Alış teklifi (bid)</span><span><i class="dot" style="background:var(--ink)"></i>Eşleşme fiyatı = iki teklifin ortası</span></div>
+    </div>
+    <div class="panel">
+      <h3>Merkez yok: her düğüm aynı pazarı kendisi hesaplar</h3>
+      <div id="mesh" style="margin-top:8px"></div>
+      <ul class="note" style="padding-left:18px;margin:6px 0 0;display:grid;gap:4px">
+        <li>Emirler ZeroMQ PUB/SUB ile herkese yayınlanır. Her emirde gönderim sırası (<span class="mono">seq</span>) vardır.</li>
+        <li>Her düğüm aynı emirlerle aynı CDA eşleşmesini kendi kopyasında bulur.</li>
+        <li>Alıcı işlemi satıcıya REQ-REP ile onaylatır: <span class="mono">TRADE</span> ya da <span class="mono">NACK</span>. Onaylanmayan miktar şebekeye düşer.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row"><h3>Proje fazları</h3><span class="spacer"></span><span class="note">Kaynak: repodaki durum raporu ve faz6 dalı</span></div>
+    <div class="phases" style="margin-top:12px">
+      <div class="phase done"><b>Faz 1</b><span>Tek kod tabanı, ortak veri yapıları</span><span class="chip sell">Bitti</span></div>
+      <div class="phase done"><b>Faz 2</b><span>Ajanlar ve enerji profilleri (Mesa)</span><span class="chip sell">Bitti</span></div>
+      <div class="phase done"><b>Faz 3</b><span>ZeroMQ mesajlaşma, 50 düğüm</span><span class="chip sell">Bitti</span></div>
+      <div class="phase done"><b>Faz 4</b><span>CDA ve TRADE/NACK onayı</span><span class="chip sell">Bitti</span></div>
+      <div class="phase done"><b>Faz 5</b><span>SimPy batarya fiziği, performans</span><span class="chip sell">Bitti</span></div>
+      <div class="phase wip"><b>Faz 6</b><span>Analiz, doluluğa göre pay, rapor</span><span class="chip now">Sürüyor</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CANLI SİMÜLASYON ============ -->
+<section class="view" id="v-simulasyon" hidden>
+  <div class="row">
+    <div>
+      <div class="eyebrow" id="sim-scen-name"></div>
+      <h2 style="margin-top:4px">Canlı simülasyon</h2>
+    </div>
+    <span class="spacer"></span>
+    <div class="seg" role="group" aria-label="Pazar">
+      <button type="button" id="be-cda" aria-pressed="true">P2P pazar (CDA)</button>
+      <button type="button" id="be-log" aria-pressed="false">Pazarsız (baseline)</button>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel stack">
+      <div class="row">
+        <button class="btn primary" type="button" id="play" aria-label="Oynat">▶ Oynat</button>
+        <button class="btn" type="button" id="stepb" aria-label="Bir adım geri">‹</button>
+        <button class="btn" type="button" id="stepf" aria-label="Bir adım ileri">›</button>
+        <div class="seg" role="group" aria-label="Hız" id="speed">
+          <button type="button" data-s="4">1×</button>
+          <button type="button" data-s="12" aria-pressed="true">3×</button>
+          <button type="button" data-s="40">10×</button>
+        </div>
+        <span class="spacer"></span>
+        <span class="clock" id="clock">Gün 1 · 00:00</span>
+      </div>
+      <input type="range" id="scrub" min="0" max="287" value="52" aria-label="Zaman">
+      <div id="sim-scene" class="scene-wrap"></div>
+      <div class="ticker" id="ticker"></div>
+    </div>
+    <div class="stack">
+      <div class="panel" id="detail"></div>
+      <div class="panel">
+        <div class="row"><h3>Emir defteri</h3><span class="spacer"></span><span class="note" id="book-note"></span></div>
+        <div class="book">
+          <div><div class="eyebrow">Satış (ask) · ucuzdan pahalıya</div><ol id="asks"></ol></div>
+          <div><div class="eyebrow">Alış (bid) · pahalıdan ucuza</div><ol id="bids"></ol></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Bu adımdaki işlemler</h3>
+        <ul class="trades" id="trades"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row"><h3>Topluluk gücü (kW)</h3><span class="spacer"></span>
+      <div class="legend"><span><i class="dot" style="background:var(--sun)"></i>Üretim</span><span><i class="dot" style="background:var(--load)"></i>Tüketim</span><span><i class="dot" style="background:var(--p2p)"></i>Yerel P2P</span><span><i class="dot" style="background:var(--grid)"></i>Şebekeden alım</span></div>
+    </div>
+    <div id="ch-power" style="margin-top:8px"></div>
+    <p class="note">Grafiğe tıklayarak o ana atlayabilirsin.</p>
+  </div>
+  <div class="panel">
+    <div class="row"><h3>Ortalama batarya doluluğu (%)</h3></div>
+    <div id="ch-soc" style="margin-top:8px"></div>
+  </div>
+</section>
+
+<!-- ============ SONUÇLAR ============ -->
+<section class="view" id="v-sonuclar" hidden>
+  <div>
+    <div class="eyebrow" id="res-scen-name"></div>
+    <h2 style="margin-top:4px">P2P pazar, pazarsız duruma göre ne kazandırıyor?</h2>
+    <p class="lede" style="margin-top:8px">Aynı evler, aynı hava, aynı tüketim iki kez koşulur. Birinde komşular birbirine satar (CDA), diğerinde her şey şebekeye gider (baseline). KPI tanımları repodaki <span class="mono">microgrid/metrics.py</span> ile aynıdır.</p>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="panel">
+    <div class="row"><h3>Şebekeden alım (kW)</h3><span class="spacer"></span>
+      <div class="legend"><span><i class="dot" style="background:var(--grid)"></i>Pazarsız</span><span><i class="dot" style="background:var(--p2p)"></i>P2P</span></div></div>
+    <div id="ch-cmp" style="margin-top:8px"></div>
+  </div>
+  <div class="panel">
+    <h3>Hane bazında fatura</h3>
+    <p class="note">Fatura = ödenen − alınan (TL). Negatif değer, evin enerji satarak para kazandığı anlamına gelir.</p>
+    <div class="scroll-x" style="margin-top:8px"><table id="bills"></table></div>
+  </div>
+  <div class="panel">
+    <h3>Python modelinin ölçtüğü (referans)</h3>
+    <p class="note">Repodaki <span class="mono">experiments/analyze.py</span> çıktısı, faz6 dalındaki README. 10 ajan, %60 prosumer, 3 gün, 8 seed. Bu sayfadaki simülasyon aynı kuralların JavaScript kopyasıdır; rastgele sayı üreteci farklı olduğu için rakamlar yakın çıkar, birebir aynı çıkmaz.</p>
+    <div class="scroll-x" style="margin-top:8px"><table>
+      <thead><tr><th>Mevsim</th><th class="n">Bağımlılık baseline → P2P</th><th class="n">Azalma</th><th class="n">Talep karşılama</th><th class="n">Tasarruf (TL / 3 gün)</th></tr></thead>
+      <tbody>
+        <tr><td>Yaz (gün 172)</td><td class="n">%43.4 → %22.7</td><td class="n">%47.7 ± 1.6</td><td class="n">0.477</td><td class="n">96.0 ± 7.9</td></tr>
+        <tr><td>Kış (gün 355)</td><td class="n">%64.4 → %58.0</td><td class="n">%10.0 ± 0.6</td><td class="n">0.100</td><td class="n">29.7 ± 2.4</td></tr>
+      </tbody></table></div>
+  </div>
+</section>
+
+<!-- ============ VERİ YÖNETİMİ ============ -->
+<section class="view" id="v-veri" hidden>
+  <div>
+    <div class="eyebrow">Şimdiki ve gelecek senaryolar</div>
+    <h2 style="margin-top:4px">Veri yönetimi</h2>
+    <p class="lede" style="margin-top:8px">Evleri, panelleri, bataryaları, tarifeyi ve mevsimi buradan düzenle. Her değişiklik simülasyonu ve sonuçları hemen yeniden hesaplar. Gelecekte katılacak evler için <b>katılım günü</b> gir; o güne kadar ev pazarda yer almaz.</p>
+  </div>
+  <div class="grid2 grid-data">
+    <div class="stack">
+      <div class="panel stack">
+        <div class="row"><h3>Senaryolar</h3><span class="spacer"></span><span class="chip" id="store-mode">Kayıt yükleniyor…</span></div>
+        <div class="eyebrow">Hazır örnekler</div>
+        <div class="scen-list" id="presets"></div>
+        <div class="eyebrow" style="margin-top:6px">Kaydettiklerin</div>
+        <div class="scen-list" id="saved"></div>
+      </div>
+      <div class="panel stack">
+        <h3>Dışa / içe aktar</h3>
+        <div class="row">
+          <button class="btn" type="button" id="exp-json">Senaryo JSON</button>
+          <button class="btn" type="button" id="exp-csv">Sonuç CSV</button>
+          <button class="btn" type="button" id="copy-json">JSON'u kopyala</button>
+        </div>
+        <label class="f">Senaryo JSON yapıştır ya da dosya seç
+          <textarea class="paste" id="imp-text" placeholder='{"name": "...", "config": {...}, "households": [...]}'></textarea></label>
+        <div class="row">
+          <button class="btn" type="button" id="imp-json">JSON'u yükle</button>
+          <label class="btn" for="imp-file">Dosya seç…</label>
+          <input type="file" id="imp-file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="panel stack">
+        <div class="row">
+          <label class="f" style="flex:1 1 220px">Senaryo adı<input id="sc-name" type="text"></label>
+          <label class="f" style="flex:0 1 160px">Zaman<select id="sc-kind"><option value="simdiki">Şimdiki</option><option value="gelecek">Gelecek (plan)</option></select></label>
+        </div>
+        <label class="f">Not<input id="sc-note" type="text" placeholder="Örn. 2027 baharında katılacak evler"></label>
+        <div class="row">
+          <button class="btn primary" type="button" id="save">Kaydet</button>
+          <button class="btn" type="button" id="save-as">Yeni senaryo olarak kaydet</button>
+          <span class="spacer"></span>
+          <span id="del-wrap"><button class="btn danger" type="button" id="del">Sil</button></span>
+        </div>
+        <p class="note" id="sc-status"></p>
+      </div>
+
+      <div class="panel stack">
+        <div class="row"><h3>Evler</h3><span class="spacer"></span><span class="note" id="hh-sum"></span></div>
+        <div class="scroll-x"><table class="edit" id="hh"></table></div>
+        <div class="row">
+          <button class="btn" type="button" id="add-p">+ Prosumer</button>
+          <button class="btn" type="button" id="add-c">+ Consumer</button>
+        </div>
+        <details class="more">
+          <summary>Hızlı oluştur (modeldeki gibi rastgele dağılımla)</summary>
+          <div class="fields" style="margin-top:10px">
+            <label class="f">Prosumer sayısı<input id="g-np" type="number" min="0" max="40" value="6"></label>
+            <label class="f">Consumer sayısı<input id="g-nc" type="number" min="0" max="40" value="4"></label>
+            <label class="f">PV tepe gücü (kW)<input id="g-pv" type="number" min="0.5" max="20" step="0.5" value="5"></label>
+            <label class="f">Batarya (kWh)<input id="g-bt" type="number" min="0" max="40" step="1" value="10"></label>
+          </div>
+          <p class="note" style="margin-top:6px">PV gücü tepe × U(0.8, 1.2), tüketim ölçeği U(0.7, 1.3) ile çekilir, <span class="mono">model.py</span> ile aynı.</p>
+          <div class="row" style="margin-top:8px"><button class="btn" type="button" id="gen">Evleri yeniden oluştur</button></div>
+        </details>
+      </div>
+
+      <div class="panel stack">
+        <h3>Simülasyon ve tarife</h3>
+        <div class="fields">
+          <label class="f">Gün sayısı<input id="c-days" type="number" min="1" max="14" value="3"></label>
+          <label class="f">Başlangıç günü (1–365)<input id="c-start" type="number" min="1" max="365" value="172"></label>
+          <label class="f">Seed<input id="c-seed" type="number" value="42"></label>
+          <label class="f">Geri alım (TL/kWh)<input id="c-feed" type="number" step="0.05" min="0" value="1.20"></label>
+          <label class="f">Perakende (TL/kWh)<input id="c-retail" type="number" step="0.05" min="0" value="3.50"></label>
+          <label class="f">Satış marjı (0–1)<input id="c-sm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
+          <label class="f">Alış marjı (0–1)<input id="c-bm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
+        </div>
+        <div class="row" id="season-quick">
+          <span class="note">Mevsim:</span>
+          <button class="btn" type="button" data-d="172">Yaz (21 Haz)</button>
+          <button class="btn" type="button" data-d="80">İlkbahar (21 Mar)</button>
+          <button class="btn" type="button" data-d="264">Sonbahar (21 Eyl)</button>
+          <button class="btn" type="button" data-d="355">Kış (21 Ara)</button>
+        </div>
+        <details class="more">
+          <summary>Batarya parametreleri</summary>
+          <div class="fields" style="margin-top:10px">
+            <label class="f">Şarj gücü (kW)<input id="b-ch" type="number" step="0.5" min="0" value="5"></label>
+            <label class="f">Deşarj gücü (kW)<input id="b-dis" type="number" step="0.5" min="0" value="5"></label>
+            <label class="f">Gidiş-dönüş verim<input id="b-rte" type="number" step="0.01" min="0.5" max="1" value="0.90"></label>
+            <label class="f">SoC alt sınır<input id="b-min" type="number" step="0.05" min="0" max="0.9" value="0.10"></label>
+            <label class="f">SoC üst sınır<input id="b-max" type="number" step="0.05" min="0.1" max="1" value="0.95"></label>
+            <label class="f">Başlangıç SoC<input id="b-init" type="number" step="0.05" min="0" max="1" value="0.50"></label>
+            <label class="f">Döngü başına kayıp<input id="b-fade" type="number" step="0.00001" min="0" value="0.00005"></label>
+          </div>
+        </details>
+      </div>
+
+      <div class="panel stack">
+        <h3>Gerçek profil (CSV)</h3>
+        <p class="note">Repodaki ortak format: <span class="mono">timestamp,household_id,pv_kw,load_kw</span>, 15 dakikalık satırlar (<span class="mono">data/sample/profiles_sample.csv</span> gibi). Kimliği tablodaki <b>Kimlik</b> sütunuyla eşleşen ev dosyadaki seriyi kullanır, diğerleri sentetik profilde kalır.</p>
+        <textarea class="paste" id="csv-text" placeholder="timestamp,household_id,pv_kw,load_kw&#10;2024-06-21 00:00:00,H01,0.0,0.0951"></textarea>
+        <div class="row">
+          <button class="btn" type="button" id="csv-load">Profili uygula</button>
+          <label class="btn" for="csv-file">CSV dosyası seç…</label>
+          <input type="file" id="csv-file" accept=".csv,text/csv" hidden>
+          <button class="btn" type="button" id="csv-clear">Profili kaldır</button>
+          <span class="note" id="csv-status"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+"use strict";
+/* ================= Utilities ================= */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const SVGNS = "http://www.w3.org/2000/svg";
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (v, d = 2) => (v == null || !isFinite(v)) ? "–" : Number(v).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (v, d = 1) => (v == null || !isFinite(v)) ? "–" : "%" + fmt(v * 100, d);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600); }
+function svgEl(tag, attrs = {}, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+
+/* Seeded RNG (mulberry32 + Marsaglia polar normal). */
+function mulberry32(a) { return function () { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function makeRng(seed) {
+  const u = mulberry32(seed >>> 0); let spare = null;
+  return {
+    u, uniform: (a, b) => a + (b - a) * u(),
+    normal(m, s) { if (spare !== null) { const v = spare; spare = null; return m + s * v; } let x, y, r; do { x = 2 * u() - 1; y = 2 * u() - 1; r = x * x + y * y; } while (!r || r >= 1); const f = Math.sqrt((-2 * Math.log(r)) / r); spare = y * f; return m + s * x * f; },
+    shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(u() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; },
+  };
+}
+function hashStr(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+/* ================= Energy profiles (port of microgrid/profiles) ================= */
+const KWH_PER_KWP = [1.8, 2.4, 3.4, 4.6, 5.7, 6.4, 6.6, 5.9, 4.6, 3.2, 2.1, 1.4];
+const DIM = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+function dayLength(doy) { const dec = (23.44 * Math.PI / 180) * Math.sin(2 * Math.PI * (284 + doy) / 365); const c = clamp(-Math.tan(41 * Math.PI / 180) * Math.tan(dec), -1, 1); return 2 * (Math.acos(c) * 180 / Math.PI) / 15; }
+function monthOf(doy) { let d = (doy - 1) % 365; for (let m = 0; m < 12; m++) { if (d < DIM[m]) return m; d -= DIM[m]; } return 11; }
+function dateLabel(doy) { let d = (doy - 1) % 365; for (let m = 0; m < 12; m++) { if (d < DIM[m]) return (d + 1) + " " + MONTHS[m]; d -= DIM[m]; } return ""; }
+function solarSeries(kwp, cfg, rng, T) {
+  const spd = cfg.stepsPerDay, h = 24 / spd, out = new Float64Array(T);
+  for (let t = 0; t < T; t++) {
+    const doy = ((cfg.startDay - 1 + Math.floor(t / spd)) % 365) + 1;
+    const L = dayLength(doy), sr = 13 - L / 2, ss = 13 + L / 2;
+    const peak = KWH_PER_KWP[monthOf(doy)] * kwp / (L * 2 / Math.PI) / 0.9;
+    const hour = (t % spd) * h;
+    if (!(sr < hour && hour < ss)) continue;
+    const cloud = clamp(rng.normal(0.9, 0.15), 0.2, 1);
+    out[t] = peak * Math.sin(Math.PI * (hour - sr) / (ss - sr)) * cloud * h;
+  }
+  return out;
+}
+const gauss = (x, m, s) => Math.exp(-((x - m) ** 2) / (2 * s * s));
+function loadSeries(scale, cfg, rng, T) {
+  const spd = cfg.stepsPerDay, h = 24 / spd, out = new Float64Array(T);
+  for (let t = 0; t < T; t++) {
+    const hour = (t % spd) * h;
+    let kw = (0.12 + 0.3 * gauss(hour, 7.5, 1.5) + 0.52 * gauss(hour, 20, 2)) * scale;
+    kw = Math.max(0, kw + rng.normal(0, 0.02));
+    out[t] = kw * h;
+  }
+  return out;
+}
+function parseProfileCsv(text) {
+  const lines = String(text || "").trim().split(/\r?\n/); if (lines.length < 2) throw new Error("CSV boş görünüyor.");
+  const head = lines[0].split(",").map((s) => s.trim().toLowerCase());
+  const ih = head.indexOf("household_id"), ip = head.indexOf("pv_kw"), il = head.indexOf("load_kw");
+  if (ih < 0 || ip < 0 || il < 0) throw new Error("Başlık satırında household_id, pv_kw ve load_kw sütunları olmalı.");
+  const map = new Map();
+  for (let i = 1; i < lines.length; i++) {
+    const p = lines[i].split(","); if (p.length <= Math.max(ih, ip, il)) continue;
+    const id = p[ih].trim(), pv = parseFloat(p[ip]), ld = parseFloat(p[il]);
+    if (!id || !isFinite(pv) || !isFinite(ld)) continue;
+    if (!map.has(id)) map.set(id, { pv: [], load: [] });
+    map.get(id).pv.push(pv); map.get(id).load.push(ld);
+  }
+  if (!map.size) throw new Error("Okunabilir satır bulunamadı.");
+  return map;
+}
+
+/* ================= Battery (port of microgrid/agents/battery.py) ================= */
+class Battery {
+  constructor(capacity, b, stepHours) {
+    this.nominal = capacity; this.capacity = capacity; this.socMin = b.socMin; this.socMax = b.socMax;
+    this.maxCh = b.maxChargeKw; this.maxDis = b.maxDischargeKw; this.h = stepHours; this.fadePerCycle = b.fade;
+    this.eta = Math.sqrt(b.rte); this.energy = clamp(b.initSoc, b.socMin, b.socMax) * capacity; this.fadeLoss = 0;
+  }
+  get soc() { return this.energy / this.capacity; }
+  planCharge(offer) { const head = Math.max(0, this.socMax * this.capacity - this.energy); return Math.min(offer, this.maxCh * this.h, head / this.eta); }
+  planDischarge(req) { const avail = Math.max(0, this.energy - this.socMin * this.capacity); return Math.min(req, this.maxDis * this.h, avail * this.eta); }
+  charge(offer) { const i = this.planCharge(offer), s = i * this.eta; this.energy += s; return [i, s]; }
+  discharge(req) { const d = this.planDischarge(req), dr = d / this.eta; this.energy -= dr; return [d, dr]; }
+  fade(throughput) {
+    if (!this.fadePerCycle || !throughput) return 0;
+    this.capacity -= this.nominal * this.fadePerCycle * (throughput / (2 * this.nominal));
+    const clip = Math.max(0, this.energy - this.socMax * this.capacity); this.energy -= clip; this.fadeLoss += clip; return clip;
+  }
+}
+
+/* ================= Model (port of model.py + strategy.py + cda.py) ================= */
+function simulate(sc, backend, profileMap) {
+  const cfg = sc.config, spd = cfg.stepsPerDay, h = 24 / spd, T = spd * cfg.days;
+  const band = cfg.retail - cfg.feedIn;
+  const hs = sc.households.filter((x) => x.active !== false);
+  const agents = hs.map((x, i) => {
+    const rng = makeRng((hashStr(x.id) ^ Math.imul(cfg.seed + 1, 2654435761)) >>> 0);
+    let gen, load, fromCsv = false;
+    const prof = profileMap && profileMap.get(x.id);
+    if (prof) {
+      fromCsv = true; gen = new Float64Array(T); load = new Float64Array(T);
+      for (let t = 0; t < T; t++) { const k = t % prof.pv.length; gen[t] = x.type === "prosumer" ? prof.pv[k] * h : 0; load[t] = prof.load[k] * h; }
+    } else {
+      gen = x.type === "prosumer" ? solarSeries(+x.pvKwp || 0, cfg, rng, T) : new Float64Array(T);
+      load = loadSeries(Math.max(0.01, +x.loadScale || 1), cfg, rng, T);
+    }
+    const battery = x.type === "prosumer" && +x.battKwh > 0 ? new Battery(+x.battKwh, cfg.batt, h) : null;
+    return { idx: i, id: x.id, name: x.name, type: x.type, joinDay: Math.max(1, +x.joinDay || 1), gen, load, battery, cash: 0, fromCsv };
+  });
+  const orderRng = makeRng(cfg.seed >>> 0);
+  const steps = new Array(T);
+  let maxBalErr = 0, fadeLossTotal = 0;
+  for (let t = 0; t < T; t++) {
+    const day = Math.floor(t / spd) + 1;
+    const live = agents.filter((a) => day >= a.joinDay);
+    orderRng.shuffle(live);
+    const bids = [], asks = [], trades = [], orders = [], ag = new Array(agents.length).fill(null);
+    let arrival = 0, gen = 0, cons = 0, local = 0, pv = 0;
+    for (const a of live) {
+      const g = a.gen[t], c = a.load[t];
+      gen += g; cons += c;
+      let net = g - c; const rawNet = net; let flow = 0, s = null, target = 0;
+      const socStart = a.battery ? a.battery.soc : null;
+      if (a.battery) {
+        const span = a.battery.socMax - a.battery.socMin;
+        s = span > 0 ? clamp((a.battery.soc - a.battery.socMin) / span, 0, 1) : null;
+        target = s == null || net === 0 ? net : net > 0 ? (1 - s) * net : -s * Math.abs(net);
+        if (target > 0) { flow = a.battery.planCharge(target); net -= flow; }
+        else if (target < 0) { const d = a.battery.planDischarge(-target); flow = -d; net += d; }
+      }
+      const res = net; let side = null, price = null;
+      if (res >= cfg.minOrder) { side = "sell"; price = cfg.feedIn + cfg.sellMargin * (s == null ? 1 : 1 - s) * band; }
+      else if (res <= -cfg.minOrder) { side = "buy"; price = cfg.retail - cfg.buyMargin * (s == null ? 1 : s) * band; }
+      ag[a.idx] = { g, c, net: rawNet, s, target, flow, res, side, price, socStart, soc: socStart, cashBefore: a.cash };
+      if (side) {
+        const o = { a: a.idx, side, q: Math.abs(res), p: price, rem: Math.abs(res), arr: arrival++ };
+        orders.push(o);
+        if (backend === "cda") {
+          (side === "buy" ? bids : asks).push(o);
+          for (;;) {
+            let bb = null, ba = null;
+            for (const b of bids) if (b.rem > 1e-12 && (!bb || b.p > bb.p || (b.p === bb.p && b.arr < bb.arr))) bb = b;
+            for (const k of asks) if (k.rem > 1e-12 && (!ba || k.p < ba.p || (k.p === ba.p && k.arr < ba.arr))) ba = k;
+            if (!bb || !ba || bb.p < ba.p) break;
+            const q = Math.min(bb.rem, ba.rem), p = 0.5 * (bb.p + ba.p);
+            trades.push({ b: bb.a, s: ba.a, q, p }); local += q; pv += p * q; bb.rem -= q; ba.rem -= q;
+          }
+        }
+      }
+    }
+    let imp = 0, exp = 0;
+    for (const o of orders) { if (o.side === "buy") imp += o.rem; else exp += o.rem; }
+    // Settlement cash (same path for every backend).
+    const mb = new Map(), ms = new Map();
+    for (const tr of trades) {
+      const cost = tr.q * tr.p; agents[tr.b].cash -= cost; agents[tr.s].cash += cost;
+      mb.set(tr.b, (mb.get(tr.b) || 0) + tr.q); ms.set(tr.s, (ms.get(tr.s) || 0) + tr.q);
+    }
+    for (const a of live) {
+      const r = ag[a.idx].res;
+      const ub = Math.max(0, Math.max(0, -r) - (mb.get(a.idx) || 0)), us = Math.max(0, Math.max(0, r) - (ms.get(a.idx) || 0));
+      a.cash -= ub * cfg.retail; a.cash += us * cfg.feedIn;
+      ag[a.idx].gridBuy = ub; ag[a.idx].gridSell = us; ag[a.idx].p2pBuy = mb.get(a.idx) || 0; ag[a.idx].p2pSell = ms.get(a.idx) || 0;
+    }
+    // Physics slot: apply battery plans, fade, fallback.
+    let fbI = 0, fbE = 0, applied = 0, dust = 0;
+    for (const a of live) {
+      const r = ag[a.idx];
+      if (!(r.side)) dust += r.res;
+      if (!a.battery) { r.applied = 0; continue; }
+      let ap = 0, thr = 0;
+      if (r.flow > 0) { const [i, st] = a.battery.charge(r.flow); ap = i; thr = st; }
+      else if (r.flow < 0) { const [d, dr] = a.battery.discharge(-r.flow); ap = -d; thr = dr; }
+      fadeLossTotal += a.battery.fade(thr);
+      const sf = Math.abs(r.flow) - Math.abs(ap);
+      if (sf > 1e-9) { if (r.flow > 0) { fbE += sf; a.cash += sf * cfg.feedIn; } else { fbI += sf; a.cash -= sf * cfg.retail; } }
+      r.applied = ap; r.soc = a.battery.soc; applied += ap;
+    }
+    // Dust (residual under min order) is paid at the grid tariff but sends no order.
+    for (const a of live) { const r = ag[a.idx]; if (!r.side) { if (r.res > 0) a.cash += r.res * cfg.feedIn; else a.cash -= -r.res * cfg.retail; } r.cash = a.cash; }
+    imp += fbI; exp += fbE;
+    maxBalErr = Math.max(maxBalErr, Math.abs(gen - cons - applied - dust - (exp - imp)));
+    const socs = live.filter((a) => a.battery).map((a) => a.battery.soc);
+    steps[t] = { t, gen, cons, imp, exp, local, n: trades.length, avgP: local > 0 ? pv / local : null, soc: socs.length ? socs.reduce((x, y) => x + y, 0) / socs.length : null, orders, trades, ag, fbI, fbE };
+  }
+  return { T, spd, h, agents: agents.map((a) => ({ idx: a.idx, id: a.id, name: a.name, type: a.type, joinDay: a.joinDay, hasBatt: !!a.battery, cash: a.cash, fromCsv: a.fromCsv, cap: a.battery ? a.battery.capacity : 0, nominal: a.battery ? a.battery.nominal : 0 })), steps, maxBalErr, fadeLossTotal };
+}
+function kpis(run) {
+  let gen = 0, cons = 0, imp = 0, exp = 0, local = 0, n = 0, buy = 0, sell = 0, pv = 0;
+  for (const s of run.steps) {
+    gen += s.gen; cons += s.cons; imp += s.imp; exp += s.exp; local += s.local; n += s.n;
+    for (const o of s.orders) { if (o.side === "buy") buy += o.q; else sell += o.q; }
+    for (const tr of s.trades) pv += tr.p * tr.q;
+  }
+  const cost = -run.agents.reduce((x, a) => x + a.cash, 0);
+  return { gen, cons, imp, exp, local, n, buy, sell, dep: cons > 0 ? imp / cons : NaN, success: buy + sell > 0 ? 2 * local / (buy + sell) : NaN, fill: buy > 0 ? local / buy : NaN, cost, avgP: local > 0 ? pv / local : NaN };
+}
+
+/* ================= Scenarios ================= */
+const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.5, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
+  batt: { maxChargeKw: 5, maxDischargeKw: 5, rte: 0.9, socMin: 0.1, socMax: 0.95, initSoc: 0.5, fade: 5e-5 } });
+function genHouseholds(np, nc, pvPeak, batt, seed, startNo = 1, joinDay = 1) {
+  const rng = makeRng((seed * 7919 + 17) >>> 0), out = [];
+  for (let i = 0; i < np; i++) { const no = startNo + i; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Prosumer-" + no, type: "prosumer", pvKwp: +(pvPeak * rng.uniform(0.8, 1.2)).toFixed(2), loadScale: +rng.uniform(0.7, 1.3).toFixed(2), battKwh: batt, joinDay, active: true }); }
+  for (let j = 0; j < nc; j++) { const no = startNo + np + j; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Consumer-" + no, type: "consumer", pvKwp: 0, loadScale: +rng.uniform(0.7, 1.3).toFixed(2), battKwh: 0, joinDay, active: true }); }
+  return out;
+}
+const PRESETS = [
+  { pid: "p-yaz", name: "Faz 6 varsayılanı · yaz", kind: "simdiki", note: "6 prosumer + 4 consumer, 5 kW PV, 10 kWh batarya, 21 Haziran.", config: DEFAULT_CONFIG(), households: genHouseholds(6, 4, 5, 10, 42) },
+  { pid: "p-kis", name: "Faz 6 varsayılanı · kış", kind: "simdiki", note: "Aynı 10 ev, 21 Aralık: kısa ve zayıf güneş.", config: Object.assign(DEFAULT_CONFIG(), { startDay: 355 }), households: genHouseholds(6, 4, 5, 10, 42) },
+  { pid: "p-2027", name: "2027 genişleme planı", kind: "gelecek", note: "Bugünkü 10 eve 2. gün 4 yeni prosumer (8 kW, 13,5 kWh), 3. gün 2 consumer katılıyor.", config: Object.assign(DEFAULT_CONFIG(), { days: 4, startDay: 120 }),
+    households: [...genHouseholds(6, 4, 5, 10, 42), ...genHouseholds(4, 0, 8, 13.5, 7, 11, 2), ...genHouseholds(0, 2, 5, 0, 9, 15, 3)] },
+];
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+/* Storage: shared artifact database when the viewer serves it, else this browser. */
+const LS_KEY = "mikrosebeke.senaryolar.v1";
+const store = {
+  mode: "local", db: null, list: [], ready: false,
+  async init() {
+    let timer = setTimeout(() => this.useLocal("Bu tarayıcıda"), 10000);
+    try {
+      const db = window.claude && window.claude.use ? await window.claude.use("db") : null;
+      if (db) {
+        this.db = db; this.mode = "db";
+        db.collection("senaryolar").onSnapshot((snap) => {
+          clearTimeout(timer);
+          this.list = snap.docs.map((d) => { const x = d.data() || {}; let payload = {}; try { payload = JSON.parse(x.payload || "{}"); } catch (e) { payload = {}; } return { sid: d.id, name: String(x.name || "Adsız"), kind: x.kind === "gelecek" ? "gelecek" : "simdiki", note: String(x.note || ""), updatedAt: x.updatedAt || "", ...payload }; })
+            .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+          this.ready = true; setStoreBadge("Paylaşılan veritabanı"); renderScenarioLists();
+        }, () => { clearTimeout(timer); this.useLocal("Bu tarayıcıda (veritabanı açılamadı)"); });
+        return;
+      }
+    } catch (e) { /* fall through */ }
+    clearTimeout(timer); this.useLocal("Bu tarayıcıda");
+  },
+  useLocal(label) {
+    this.mode = "local"; this.db = null;
+    try { this.list = JSON.parse(localStorage.getItem(LS_KEY) || "[]"); } catch (e) { this.list = []; }
+    this.ready = true; setStoreBadge(label); renderScenarioLists();
+  },
+  persistLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.list)); return true; } catch (e) { return false; } },
+  async save(sc) {
+    const now = new Date().toISOString();
+    const body = { name: sc.name, kind: sc.kind, note: sc.note || "", updatedAt: now };
+    const payload = { config: sc.config, households: sc.households };
+    if (sc.profileCsv && sc.profileCsv.length < 200000) payload.profileCsv = sc.profileCsv;
+    if (!sc.sid) sc.sid = "s" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    if (this.mode === "db") { await this.db.collection("senaryolar").doc(sc.sid).set({ ...body, payload: JSON.stringify(payload) }); }
+    else {
+      const rec = { sid: sc.sid, ...body, ...payload };
+      const i = this.list.findIndex((x) => x.sid === sc.sid); if (i >= 0) this.list[i] = rec; else this.list.unshift(rec);
+      if (!this.persistLocal()) throw new Error("Tarayıcı kaydı reddetti.");
+      renderScenarioLists();
+    }
+    return sc.sid;
+  },
+  async remove(sid) {
+    if (this.mode === "db") await this.db.collection("senaryolar").doc(sid).delete();
+    else { this.list = this.list.filter((x) => x.sid !== sid); this.persistLocal(); renderScenarioLists(); }
+  },
+};
+function setStoreBadge(label) { $("#store-mode").textContent = "Kayıt: " + label; }
+
+/* ================= App state ================= */
+const S = { sc: null, runs: { cda: null, logging: null }, k: { cda: null, logging: null }, backend: "cda", t: 52, playing: false, speed: 12, sel: null, profileMap: null, exHour: "13" };
+function loadScenario(sc, { keepTime = false } = {}) {
+  S.sc = clone(sc);
+  S.profileMap = null;
+  if (S.sc.profileCsv) { try { S.profileMap = parseProfileCsv(S.sc.profileCsv); } catch (e) { S.profileMap = null; } }
+  fillEditor(); recompute(keepTime);
+}
+function recompute(keepTime = true) {
+  S.runs.cda = simulate(S.sc, "cda", S.profileMap);
+  S.runs.logging = simulate(S.sc, "logging", S.profileMap);
+  S.k.cda = kpis(S.runs.cda); S.k.logging = kpis(S.runs.logging);
+  const T = S.runs.cda.T;
+  if (!keepTime || S.t >= T) S.t = Math.min(T - 1, Math.round(S.runs.cda.spd * 13 / 24));
+  if (S.sel != null && S.sel >= S.runs.cda.agents.length) S.sel = null;
+  $("#scrub").max = T - 1;
+  buildScenes(); renderAll();
+}
+const run = () => S.runs[S.backend];
+function timeLabel(t) { const spd = run().spd, d = Math.floor(t / spd) + 1, m = Math.round((t % spd) * 1440 / spd); return "Gün " + d + " · " + String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
+function scenLabel() { const c = S.sc.config; return (S.sc.kind === "gelecek" ? "Gelecek · " : "Şimdiki · ") + S.sc.name + " · " + dateLabel(c.startDay) + "'dan itibaren " + c.days + " gün"; }
+
+/* ================= Community scene (SVG) ================= */
+function buildScene(host, opts = {}) {
+  host.textContent = "";
+  const r = run(), n = r.agents.length, W = 800, H = opts.compact ? 470 : 520;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "scene", role: "img", "aria-label": "Mikroşebeke topluluk haritası" }, host);
+  const cx = W / 2, cy = H / 2 + 28, rx = 320, ry = H / 2 - 70;
+  const g0 = svgEl("g", {}, svg);
+  // Grid transformer
+  const gx = cx, gy = 40;
+  const gridLine = svgEl("path", { d: `M${cx} ${cy - 30} L${gx} ${gy + 22}`, class: "flow", stroke: "var(--grid)", "stroke-width": 2 }, g0);
+  const tg = svgEl("g", { transform: `translate(${gx - 34} ${gy - 22})` }, svg);
+  svgEl("rect", { width: 68, height: 40, rx: 7, fill: "var(--surface)", stroke: "var(--grid)", "stroke-width": 1.5 }, tg);
+  svgEl("path", { d: "M14 30 L24 10 L34 30 M24 10 L44 10 L54 30 M19 20 L49 20", fill: "none", stroke: "var(--grid)", "stroke-width": 1.4 }, tg);
+  const gt = svgEl("text", { x: gx + 44, y: gy - 6, "font-size": 12 }, svg); gt.textContent = "Dış şebeke";
+  const gv = svgEl("text", { x: gx + 44, y: gy + 10, "font-size": 12, "font-family": "var(--font-mono)" }, svg);
+  // Sun / moon
+  const sun = svgEl("circle", { cx: 60, cy: 50, r: 16, fill: "var(--sun)" }, svg);
+  const sunT = svgEl("text", { x: 86, y: 55, "font-size": 12 }, svg);
+  // Market
+  const mk = svgEl("g", { transform: `translate(${cx} ${cy})` }, svg);
+  svgEl("circle", { r: 44, fill: "var(--ink)" }, mk);
+  const mt = svgEl("text", { y: -6, "text-anchor": "middle", "font-size": 13, "font-weight": 600, style: "fill:var(--bg)" }, mk); mt.textContent = "Pazar";
+  const mt2 = svgEl("text", { y: 11, "text-anchor": "middle", "font-size": 11, style: "fill:var(--bg)" }, mk); mt2.textContent = "CDA";
+  const mPrice = svgEl("text", { y: 27, "text-anchor": "middle", "font-size": 11, "font-family": "var(--font-mono)", style: "fill:var(--bg)" }, mk);
+  // Houses on an ellipse with a gap at the top for the grid link
+  const houses = [];
+  const gap = 0.55, a0 = -Math.PI / 2 + gap, a1 = 1.5 * Math.PI - gap;
+  for (let i = 0; i < n; i++) {
+    const a = n === 1 ? Math.PI / 2 : a0 + (a1 - a0) * (i / (n - 1));
+    const x = cx + rx * Math.cos(a), y = cy + ry * Math.sin(a);
+    const ag = r.agents[i];
+    const line = svgEl("path", { d: `M${x} ${y} L${cx} ${cy}`, class: "flow", stroke: "var(--line)", "stroke-width": 1.5 }, g0);
+    const sc = n > 18 ? 0.72 : 1;
+    const hg = svgEl("g", { transform: `translate(${x} ${y}) scale(${sc})`, class: "house", tabindex: 0, role: "button", "aria-label": ag.name }, svg);
+    svgEl("rect", { class: "hl", x: -32, y: -30, width: 64, height: 70, rx: 8, fill: "var(--surface)", stroke: "var(--line)" }, hg);
+    svgEl("path", { d: "M-18 -2 L0 -18 L18 -2 L18 18 L-18 18 Z", fill: "var(--surface-2)", stroke: "var(--muted)", "stroke-width": 1.2 }, hg);
+    svgEl("rect", { x: -5, y: 7, width: 10, height: 11, fill: "var(--muted)" }, hg);
+    let pvEl = null, battFill = null;
+    if (ag.type === "prosumer") pvEl = svgEl("path", { d: "M-15 -6 L-1 -18 L5 -13 L-9 -1 Z", fill: "var(--sun)", stroke: "var(--sun)", "stroke-width": 1 }, hg);
+    if (ag.hasBatt) {
+      svgEl("rect", { x: 21, y: -14, width: 7, height: 30, rx: 2, fill: "none", stroke: "var(--batt)", "stroke-width": 1.2 }, hg);
+      battFill = svgEl("rect", { x: 22.5, y: 14, width: 4, height: 0, fill: "var(--batt)" }, hg);
+    }
+    const lbl = svgEl("text", { y: 33, "text-anchor": "middle", "font-size": 10.5 }, hg); lbl.textContent = ag.name;
+    const join = svgEl("text", { y: -22, "text-anchor": "middle", "font-size": 9.5, style: "fill:var(--batt)" }, hg);
+    hg.addEventListener("click", () => selectHouse(i));
+    hg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectHouse(i); } });
+    houses.push({ hg, line, pvEl, battFill, join, x, y });
+  }
+  return { svg, houses, gridLine, gv, sun, sunT, mPrice };
+}
+let scenes = [];
+function buildScenes() { scenes = [buildScene($("#hero-scene"), { compact: true }), buildScene($("#sim-scene"))]; }
+function updateScene(sc, t) {
+  const r = run(), st = r.steps[t];
+  let maxQ = 0.05; for (const a of st.ag) if (a) maxQ = Math.max(maxQ, Math.abs(a.res));
+  sc.houses.forEach((h, i) => {
+    const a = st.ag[i], meta = r.agents[i];
+    h.hg.style.opacity = a ? 1 : 0.35;
+    h.join.textContent = a ? "" : "Gün " + meta.joinDay + "'de katılır";
+    h.hg.querySelector("rect.hl").setAttribute("stroke", S.sel === i ? "var(--ink)" : "var(--line)");
+    if (h.pvEl) h.pvEl.setAttribute("fill-opacity", a ? clamp(0.18 + a.g / (r.h * 4), 0.18, 1) : 0.18);
+    if (h.battFill) { const soc = a && a.soc != null ? a.soc : 0; const hh = 27 * soc; h.battFill.setAttribute("y", 14.5 - hh + 1); h.battFill.setAttribute("height", hh); }
+    const line = h.line;
+    if (!a || !a.side) { line.setAttribute("class", "flow"); line.setAttribute("stroke", "var(--line)"); line.setAttribute("stroke-width", 1.2); return; }
+    const w = 1.5 + 5.5 * Math.abs(a.res) / maxQ;
+    line.setAttribute("stroke", a.side === "sell" ? "var(--p2p)" : "var(--load)");
+    line.setAttribute("stroke-width", w.toFixed(1));
+    line.setAttribute("class", "flow on" + (a.side === "buy" ? " rev" : ""));
+  });
+  const net = st.imp - st.exp;
+  if (Math.abs(net) < 1e-6) { sc.gridLine.setAttribute("class", "flow"); sc.gridLine.setAttribute("stroke-width", 1.5); }
+  else { sc.gridLine.setAttribute("class", "flow on" + (net > 0 ? " rev" : "")); sc.gridLine.setAttribute("stroke-width", (1.5 + Math.min(6, Math.abs(net) / r.h)).toFixed(1)); }
+  sc.gv.textContent = net > 0 ? "alım " + fmt(net / r.h, 1) + " kW" : net < 0 ? "satış " + fmt(-net / r.h, 1) + " kW" : "akış yok";
+  const hour = (t % r.spd) * 24 / r.spd, doy = ((S.sc.config.startDay - 1 + Math.floor(t / r.spd)) % 365) + 1, L = dayLength(doy);
+  const up = hour > 13 - L / 2 && hour < 13 + L / 2;
+  sc.sun.setAttribute("fill", up ? "var(--sun)" : "var(--muted)");
+  sc.sun.setAttribute("cy", up ? 50 - 18 * Math.sin(Math.PI * (hour - (13 - L / 2)) / L) : 50);
+  sc.sunT.textContent = timeLabel(t) + (up ? "" : " · gece");
+  sc.mPrice.textContent = st.avgP != null ? fmt(st.avgP, 2) + " TL" : (S.backend === "logging" ? "kapalı" : "işlem yok");
+}
+
+/* ================= Charts ================= */
+function chart(host, { series, T, yMax, yFmt = (v) => fmt(v, 1), cursor, height = 200, onSeek, spd }) {
+  host.textContent = "";
+  const W = 900, H = height, L = 44, R = 10, Tp = 10, B = 26;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img" }, host);
+  const x = (i) => L + (W - L - R) * (i / Math.max(1, T - 1)), y = (v) => Tp + (H - Tp - B) * (1 - v / yMax);
+  for (let k = 0; k <= 4; k++) { const v = yMax * k / 4; svgEl("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "gridl" }, svg); const tx = svgEl("text", { x: L - 6, y: y(v) + 3, "text-anchor": "end" }, svg); tx.textContent = yFmt(v); }
+  for (let d = 0; d * spd < T; d++) { const xx = x(d * spd); svgEl("line", { x1: xx, x2: xx, y1: Tp, y2: H - B, class: "gridl" }, svg); for (const hh of [0, 12]) { const t = d * spd + hh * spd / 24; if (t >= T) continue; const tx = svgEl("text", { x: x(t) + 3, y: H - 8 }, svg); tx.textContent = (hh === 0 ? "G" + (d + 1) + " " : "") + String(hh).padStart(2, "0") + ":00"; } }
+  for (const s of series) {
+    let d = ""; let started = false;
+    for (let i = 0; i < T; i++) { const v = s.values[i]; if (v == null || !isFinite(v)) { started = false; continue; } d += (started ? "L" : "M") + x(i).toFixed(1) + " " + y(Math.min(v, yMax)).toFixed(1); started = true; }
+    if (s.area) svgEl("path", { d: d + `L${x(T - 1)} ${y(0)} L${x(0)} ${y(0)} Z`, fill: s.color, "fill-opacity": 0.16, stroke: "none" }, svg);
+    svgEl("path", { d, fill: "none", stroke: s.color, "stroke-width": s.w || 1.6, "stroke-linejoin": "round" }, svg);
+  }
+  let cur = null;
+  if (cursor != null) cur = svgEl("line", { x1: x(cursor), x2: x(cursor), y1: Tp, y2: H - B, class: "cursor" }, svg);
+  if (onSeek) {
+    svg.style.cursor = "crosshair";
+    svg.addEventListener("click", (e) => { const rc = svg.getBoundingClientRect(); const px = (e.clientX - rc.left) * W / rc.width; onSeek(clamp(Math.round((px - L) / (W - L - R) * (T - 1)), 0, T - 1)); });
+  }
+  return { setCursor(t) { if (cur) { cur.setAttribute("x1", x(t)); cur.setAttribute("x2", x(t)); } } };
+}
+let charts = {};
+function niceMax(v) { if (!(v > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p; return 10 * p; }
+function buildCharts() {
+  const r = run(), h = r.h, T = r.T;
+  const gen = r.steps.map((s) => s.gen / h), cons = r.steps.map((s) => s.cons / h), imp = r.steps.map((s) => s.imp / h), loc = r.steps.map((s) => s.local / h);
+  const yMax = niceMax(Math.max(...gen, ...cons, ...imp) * 1.05);
+  charts.power = chart($("#ch-power"), { T, spd: r.spd, yMax, cursor: S.t, onSeek: seek, series: [
+    { values: gen, color: "var(--sun)", area: true }, { values: cons, color: "var(--load)" }, { values: imp, color: "var(--grid)", w: 1.3 }, { values: loc, color: "var(--p2p)", w: 2 } ] });
+  charts.soc = chart($("#ch-soc"), { T, spd: r.spd, yMax: 100, height: 140, yFmt: (v) => Math.round(v) + "%", cursor: S.t, onSeek: seek, series: [{ values: r.steps.map((s) => s.soc == null ? null : s.soc * 100), color: "var(--batt)", area: true, w: 2 }] });
+  const a = S.runs.logging, b = S.runs.cda;
+  const ia = a.steps.map((s) => s.imp / h), ib = b.steps.map((s) => s.imp / h);
+  chart($("#ch-cmp"), { T, spd: r.spd, yMax: niceMax(Math.max(...ia, ...ib) * 1.05), series: [{ values: ia, color: "var(--grid)", area: true }, { values: ib, color: "var(--p2p)", w: 2 }] });
+}
+
+/* ================= Render: simulation tab ================= */
+function seek(t) { S.t = clamp(t, 0, run().T - 1); renderStep(); }
+function selectHouse(i) { S.sel = S.sel === i ? null : i; renderStep(); }
+function renderStep() {
+  const r = run(), st = r.steps[S.t], h = r.h;
+  $("#scrub").value = S.t; $("#clock").textContent = timeLabel(S.t);
+  scenes.forEach((sc) => updateScene(sc, S.t));
+  charts.power && charts.power.setCursor(S.t); charts.soc && charts.soc.setCursor(S.t);
+  const tk = [["Üretim", fmt(st.gen / h, 1) + " kW"], ["Tüketim", fmt(st.cons / h, 1) + " kW"], ["Yerel P2P", fmt(st.local / h, 1) + " kW"], ["Şebekeden alım", fmt(st.imp / h, 1) + " kW"]];
+  $("#ticker").innerHTML = tk.map(([l, v]) => `<div class="tick"><span>${l}</span><b>${v}</b></div>`).join("");
+  // Book
+  const name = (i) => r.agents[i].name;
+  const asks = st.orders.filter((o) => o.side === "sell").sort((a, b) => a.p - b.p || a.arr - b.arr);
+  const bids = st.orders.filter((o) => o.side === "buy").sort((a, b) => b.p - a.p || a.arr - b.arr);
+  const li = (o) => `<li><span>${esc(name(o.a))}</span><span class="num">${fmt(o.q, 3)} kWh @ ${fmt(o.p, 2)}</span></li>`;
+  $("#asks").innerHTML = asks.map(li).join("") || `<li><span class="note">Satış yok</span></li>`;
+  $("#bids").innerHTML = bids.map(li).join("") || `<li><span class="note">Alış yok</span></li>`;
+  $("#book-note").textContent = S.backend === "logging" ? "Pazarsız: emirler eşleşmez" : st.orders.length + " emir";
+  $("#trades").innerHTML = st.trades.map((tr) => `<li><span>${esc(name(tr.s))} → ${esc(name(tr.b))}</span><span class="num">${fmt(tr.q, 3)} kWh · ${fmt(tr.p, 2)} TL</span></li>`).join("")
+    || `<li class="note">${S.backend === "logging" ? "Baseline koşusunda yerel işlem yapılmaz; tüm açık ve fazla şebekeye gider." : "Bu adımda eşleşme yok. Gece herkes alıcıdır, satıcı yoksa işlem olmaz."}</li>`;
+  renderDetail();
+  if (location.hash === "#mantik" || !location.hash) renderStages();
+}
+function renderDetail() {
+  const r = run(), st = r.steps[S.t], host = $("#detail");
+  if (S.sel == null) {
+    const nS = st.orders.filter((o) => o.side === "sell").length, nB = st.orders.length - nS;
+    host.innerHTML = `<h3>Bu an</h3><p class="note" style="margin-top:6px">${nS} ev satıyor, ${nB} ev alıyor, ${st.n} işlem eşleşti. Bir eve tıklayarak o evin kararını adım adım görebilirsin.</p>
+      <div class="ticker" style="margin-top:12px;grid-template-columns:repeat(2,minmax(0,1fr))"><div class="tick"><span>Ort. P2P fiyatı</span><b>${st.avgP != null ? fmt(st.avgP, 2) + " TL/kWh" : "–"}</b></div><div class="tick"><span>Ort. batarya doluluğu</span><b>${st.soc != null ? pct(st.soc, 0) : "–"}</b></div></div>`;
+    return;
+  }
+  const meta = r.agents[S.sel], a = st.ag[S.sel];
+  const head = `<div class="row"><h3>${esc(meta.name)}</h3><span class="chip">${meta.type === "prosumer" ? "Prosumer" : "Consumer"}</span>${meta.fromCsv ? '<span class="chip now">CSV profili</span>' : ""}<span class="spacer"></span><button class="iconbtn" type="button" id="desel" aria-label="Seçimi kaldır">✕</button></div>`;
+  if (!a) { host.innerHTML = head + `<p class="note" style="margin-top:8px">Bu ev ${meta.joinDay}. günde topluluğa katılacak. O güne kadar pazarda yer almaz.</p>`; $("#desel").onclick = () => selectHouse(S.sel); return; }
+  const chip = a.side === "sell" ? '<span class="chip sell">Satıyor</span>' : a.side === "buy" ? '<span class="chip buy">Alıyor</span>' : '<span class="chip">Boşta</span>';
+  const rows = [["Üretim", fmt(a.g, 3) + " kWh"], ["Tüketim", fmt(a.c, 3) + " kWh"], ["Net", fmt(a.net, 3) + " kWh"]];
+  if (meta.hasBatt) rows.push(["Adım başı doluluk s", fmt(a.s, 2)], ["Batarya planı", (a.flow >= 0 ? "şarj " : "deşarj ") + fmt(Math.abs(a.flow), 3) + " kWh"], ["Adım sonu SoC", pct(a.soc, 0)]);
+  rows.push(["Pazara kalan", fmt(a.res, 3) + " kWh"], ["Teklif fiyatı", a.price != null ? fmt(a.price, 2) + " TL/kWh" : "–"], ["P2P ile", a.side === "sell" ? fmt(a.p2pSell, 3) + " kWh satıldı" : a.side === "buy" ? fmt(a.p2pBuy, 3) + " kWh alındı" : "–"], ["Şebekeyle", a.side === "sell" ? fmt(a.gridSell, 3) + " kWh satıldı" : a.side === "buy" ? fmt(a.gridBuy, 3) + " kWh alındı" : "–"], ["Toplam bakiye", fmt(a.cash, 2) + " TL"]);
+  host.innerHTML = head + `<div style="margin-top:6px">${chip}</div><table style="margin-top:8px">${rows.map(([k, v]) => `<tr><td>${k}</td><td class="n num">${v}</td></tr>`).join("")}</table>`;
+  $("#desel").onclick = () => selectHouse(S.sel);
+}
+
+/* ================= Render: how it works ================= */
+function exampleStep() {
+  const r = run();
+  if (S.exHour === "cur") return S.t;
+  const base = Math.floor(S.t / r.spd) * r.spd;
+  return Math.min(r.T - 1, base + Math.round(+S.exHour * r.spd / 24));
+}
+function renderStages() {
+  const r = S.runs.cda, t = exampleStep(), st = r.steps[t];
+  // pick a representative household: a prosumer with battery if one is active, else first active
+  let idx = st.ag.findIndex((a, i) => a && r.agents[i].hasBatt && a.side);
+  if (idx < 0) idx = st.ag.findIndex((a) => a && a.side); if (idx < 0) idx = st.ag.findIndex((a) => a);
+  const a = st.ag[idx], meta = r.agents[idx], cfg = S.sc.config;
+  $("#ex-caption").textContent = `Örnek: ${timeLabel(t)}, ${meta ? meta.name : "–"}. Rakamlar bu sayfadaki simülasyondan, P2P koşusundan.`;
+  const band = cfg.retail - cfg.feedIn;
+  let s1 = `üretim  ${fmt(a.g, 3)} kWh\ntüketim ${fmt(a.c, 3)} kWh\nnet     ${fmt(a.net, 3)} kWh`;
+  if (meta.hasBatt) s1 += `\ns = ${fmt(a.s, 2)} (adım başı doluluk)\nbatarya ${a.flow >= 0 ? "şarj" : "deşarj"} ${fmt(Math.abs(a.flow), 3)}\npazara  ${fmt(a.res, 3)} kWh`;
+  else s1 += `\nbatarya yok\npazara  ${fmt(a.res, 3)} kWh`;
+  let s1p = a.side === "sell" ? `ask = ${fmt(cfg.feedIn, 2)} + ${fmt(cfg.sellMargin, 2)}×${meta.hasBatt ? "(1−s)" : "1"}×${fmt(band, 2)}\n    = ${fmt(a.price, 2)} TL/kWh` : a.side === "buy" ? `bid = ${fmt(cfg.retail, 2)} − ${fmt(cfg.buyMargin, 2)}×${meta.hasBatt ? "s" : "1"}×${fmt(band, 2)}\n    = ${fmt(a.price, 2)} TL/kWh` : "emir yok (|net| < 0,01)";
+  const nS = st.orders.filter((o) => o.side === "sell"), nB = st.orders.filter((o) => o.side === "buy");
+  const sumS = nS.reduce((x, o) => x + o.q, 0), sumB = nB.reduce((x, o) => x + o.q, 0);
+  const s2 = `${nS.length} satış  ${fmt(sumS, 3)} kWh\n${nB.length} alış   ${fmt(sumB, 3)} kWh\n${st.n} eşleşme  ${fmt(st.local, 3)} kWh` + (st.avgP != null ? `\nort. fiyat ${fmt(st.avgP, 2)} TL` : "");
+  const sb = st.ag.filter((x) => x && x.applied).length;
+  const s3 = `${sb} batarya uygulandı\n15 × 1 dk alt adım\nyeni SoC ${meta.hasBatt ? pct(a.soc, 0) : "–"}\nyedek şebeke ${fmt(st.fbI + st.fbE, 4)} kWh`;
+  const s4 = `şebekeden alım ${fmt(st.imp, 3)} kWh\nşebekeye satış ${fmt(st.exp, 3)} kWh\n${meta.name} bakiyesi\n${fmt(a.cashBefore, 2)} → ${fmt(a.cash, 2)} TL`;
+  const card = (k, title, p, calc) => `<article class="stage"><span class="k">${k}</span><h3>${title}</h3><p>${p}</p><div class="calc">${esc(calc)}</div></article>`;
+  $("#stages").innerHTML =
+    card("1 · AJAN KARARI · Mesa", "Ev ne kadar fazla ya da açık var, hesaplar", "Net = üretim − tüketim. Bataryası olan ev netin bir payını bataryaya ayırır: doluluk s ise fazlanın (1−s) kadarını şarj eder, açığın s kadarını deşarjla karşılar. Kalan miktar fiyatla birlikte emir olur.", s1 + "\n\n" + s1p) +
+    card("2 · PAZAR · CDA", "Sürekli çift taraflı açık artırma", "Emirler rastgele sırayla gelir. Her yeni emirde en yüksek alış en düşük satışla karşılaştırılır; alış ≥ satış ise eşleşir, fiyat ikisinin ortasıdır. ZeroMQ sürümünde her düğüm bunu kendi kopyasında yapar.", s2) +
+    card("3 · BATARYA FİZİĞİ · SimPy", "Plan dakika dakika uygulanır", "Pazar kapandıktan sonra SimPy her bataryanın planını 1 dakikalık alt adımlarla uygular, güç sınırını ve SoC penceresini (%10–%95) korur, kapasite kaybını işler. Uygulanamayan kısım şebekeye düşer.", s3) +
+    card("4 · ÖDEME VE KAYIT", "Eşleşmeyen enerji şebekeye gider", `Yerel işlemler eşleşme fiyatından ödenir. Kalan açık perakendeden (${fmt(cfg.retail, 2)} TL) alınır, kalan fazla geri alım tarifesinden (${fmt(cfg.feedIn, 2)} TL) satılır. Adım kaydedilir.`, s4);
+  renderBand(st, cfg);
+}
+function renderBand(st, cfg) {
+  const host = $("#band"); host.textContent = "";
+  const W = 600, H = 150, L = 20, R = 20;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Fiyat bandı" }, host);
+  const lo = cfg.feedIn - 0.3, hi = cfg.retail + 0.3, x = (p) => L + (W - L - R) * (p - lo) / (hi - lo);
+  svgEl("rect", { x: x(cfg.feedIn), y: 52, width: x(cfg.retail) - x(cfg.feedIn), height: 46, fill: "var(--p2p)", "fill-opacity": 0.09, stroke: "var(--line)" }, svg);
+  for (const [p, l] of [[cfg.feedIn, "Geri alım"], [cfg.retail, "Perakende"]]) {
+    svgEl("line", { x1: x(p), x2: x(p), y1: 40, y2: 110, stroke: "var(--grid)", "stroke-width": 1.5 }, svg);
+    const t1 = svgEl("text", { x: x(p), y: 30, "text-anchor": "middle" }, svg); t1.textContent = l;
+    const t2 = svgEl("text", { x: x(p), y: 126, "text-anchor": "middle" }, svg); t2.textContent = fmt(p, 2) + " TL";
+  }
+  for (const o of st.orders) svgEl("line", { x1: x(o.p), x2: x(o.p), y1: o.side === "sell" ? 56 : 76, y2: o.side === "sell" ? 74 : 94, stroke: o.side === "sell" ? "var(--p2p)" : "var(--load)", "stroke-width": 3, "stroke-opacity": 0.8 }, svg);
+  for (const tr of st.trades) svgEl("circle", { cx: x(tr.p), cy: 75, r: 3.5, fill: "var(--ink)" }, svg);
+  const cap = svgEl("text", { x: W / 2, y: 146, "text-anchor": "middle" }, svg);
+  cap.textContent = st.orders.length ? `${timeLabel(st.t)}: ${st.orders.length} emir, ${st.n} eşleşme` : `${timeLabel(st.t)}: emir yok`;
+}
+function renderMesh() {
+  const host = $("#mesh"); host.textContent = "";
+  const W = 420, H = 200, n = 6, cx = W / 2, cy = H / 2 + 4;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Eşler arası ağ" }, host);
+  const pts = Array.from({ length: n }, (_, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [cx + 150 * Math.cos(a), cy + 78 * Math.sin(a)]; });
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) svgEl("line", { x1: pts[i][0], y1: pts[i][1], x2: pts[j][0], y2: pts[j][1], stroke: "var(--line)", "stroke-width": 1 }, svg);
+  svgEl("path", { d: `M${pts[1][0]} ${pts[1][1]} L${pts[4][0]} ${pts[4][1]}`, class: "flow on", stroke: "var(--p2p)", "stroke-width": 2.2 }, svg);
+  pts.forEach(([x, y], i) => {
+    svgEl("rect", { x: x - 30, y: y - 15, width: 60, height: 30, rx: 6, fill: "var(--surface)", stroke: i === 1 || i === 4 ? "var(--p2p)" : "var(--muted)" }, svg);
+    const t = svgEl("text", { x, y: y - 1, "text-anchor": "middle", "font-size": 10, style: "fill:var(--ink)" }, svg); t.textContent = "Düğüm " + (i + 1);
+    const t2 = svgEl("text", { x, y: y + 10, "text-anchor": "middle", "font-size": 8.5 }, svg); t2.textContent = "CDA kopyası";
+  });
+  const lab = svgEl("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 10, style: "fill:var(--p2p)" }, svg); lab.textContent = "TRADE ✓";
+}
+
+/* ================= Render: results ================= */
+function renderResults() {
+  const a = S.k.logging, b = S.k.cda;
+  $("#res-scen-name").textContent = scenLabel();
+  const red = a.dep > 0 ? (a.dep - b.dep) / a.dep : NaN, save = a.cost - b.cost;
+  const tiles = [
+    ["Şebeke bağımlılığı", pct(b.dep), `pazarsız ${pct(a.dep)} → P2P ${pct(b.dep)}`],
+    ["Bağımlılıktaki azalma", pct(red), "PSD hedefi: belirgin azalma"],
+    ["Topluluk tasarrufu", fmt(save, 1) + " TL", `${S.sc.config.days} günde, fatura ${fmt(a.cost, 0)} → ${fmt(b.cost, 0)} TL`],
+    ["Talep karşılama oranı", fmt(b.fill, 3), "yerel kWh / alış emri hacmi"],
+    ["Yerel ticaret", fmt(b.local, 1) + " kWh", `${b.n.toLocaleString("tr-TR")} işlem · ort. ${fmt(b.avgP, 2)} TL/kWh`],
+    ["Enerji dengesi hatası", S.runs.cda.maxBalErr.toExponential(1) + " kWh", "üretim − tüketim − batarya = satış − alım"],
+  ];
+  $("#kpis").innerHTML = tiles.map(([l, v, s]) => `<div class="kpi"><span class="l">${l}</span><span class="v">${v}</span><span class="s">${s}</span></div>`).join("");
+  const rb = S.runs.cda, ra = S.runs.logging;
+  const sums = rb.agents.map((m, i) => { let g = 0, c = 0; for (const st of rb.steps) { const x = st.ag[i]; if (x) { g += x.g; c += x.c; } } return { g, c }; });
+  $("#bills").innerHTML = `<thead><tr><th>Ev</th><th>Tür</th><th class="n">Üretim kWh</th><th class="n">Tüketim kWh</th><th class="n">Fatura pazarsız</th><th class="n">Fatura P2P</th><th class="n">Kazanç</th></tr></thead><tbody>` +
+    rb.agents.map((m, i) => { const fa = -ra.agents[i].cash, fb = -m.cash, gain = fa - fb; return `<tr><td>${esc(m.name)}${m.joinDay > 1 ? ` <span class="chip future">Gün ${m.joinDay}</span>` : ""}</td><td>${m.type === "prosumer" ? "Prosumer" + (m.hasBatt ? " + batarya" : "") : "Consumer"}</td><td class="n">${fmt(sums[i].g, 1)}</td><td class="n">${fmt(sums[i].c, 1)}</td><td class="n">${fmt(fa, 2)}</td><td class="n">${fmt(fb, 2)}</td><td class="n" style="color:${gain >= 0 ? "var(--p2p)" : "var(--load)"}">${gain >= 0 ? "+" : ""}${fmt(gain, 2)}</td></tr>`; }).join("") + "</tbody>";
+}
+
+/* ================= Render: data editor ================= */
+function scenButton(x, current) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "scen";
+  b.setAttribute("aria-current", current ? "true" : "false");
+  const t = document.createElement("span"); t.className = "t"; t.textContent = x.name;
+  const m = document.createElement("span"); m.className = "m";
+  const n = (x.households || []).length;
+  m.textContent = `${n} ev · ${dateLabel((x.config || {}).startDay || 172)} · ${(x.config || {}).days || 3} gün` + (x.updatedAt ? " · " + new Date(x.updatedAt).toLocaleDateString("tr-TR") : "");
+  const c = document.createElement("span"); c.className = "chip " + (x.kind === "gelecek" ? "future" : "now"); c.textContent = x.kind === "gelecek" ? "Gelecek" : "Şimdiki"; c.style.justifySelf = "start";
+  b.append(t, m, c);
+  return b;
+}
+function renderScenarioLists() {
+  const pre = $("#presets"); pre.textContent = "";
+  for (const p of PRESETS) { const b = scenButton(p, S.sc && !S.sc.sid && S.sc.pid === p.pid); b.onclick = () => { loadScenario(p); toast("Örnek yüklendi: " + p.name); }; pre.appendChild(b); }
+  const sv = $("#saved"); sv.textContent = "";
+  if (!store.ready) { sv.innerHTML = '<p class="note">Kayıtlar yükleniyor…</p>'; return; }
+  if (!store.list.length) { sv.innerHTML = '<p class="note">Henüz kayıtlı senaryo yok. Bir örneği düzenleyip <b>Yeni senaryo olarak kaydet</b> ile ilk kaydını oluştur.</p>'; return; }
+  for (const x of store.list) { const b = scenButton(x, S.sc && S.sc.sid === x.sid); b.onclick = () => { loadScenario({ ...x, config: Object.assign(DEFAULT_CONFIG(), x.config || {}), households: x.households || [] }); toast("Yüklendi: " + x.name); }; sv.appendChild(b); }
+}
+const CFG_FIELDS = [["c-days", "days", 1, 14, true], ["c-start", "startDay", 1, 365, true], ["c-seed", "seed", 0, 1e9, true], ["c-feed", "feedIn", 0, 50], ["c-retail", "retail", 0, 50], ["c-sm", "sellMargin", 0, 1], ["c-bm", "buyMargin", 0, 1]];
+const BAT_FIELDS = [["b-ch", "maxChargeKw", 0, 50], ["b-dis", "maxDischargeKw", 0, 50], ["b-rte", "rte", 0.5, 1], ["b-min", "socMin", 0, 0.9], ["b-max", "socMax", 0.1, 1], ["b-init", "initSoc", 0, 1], ["b-fade", "fade", 0, 0.01]];
+function fillEditor() {
+  const sc = S.sc;
+  $("#sc-name").value = sc.name || ""; $("#sc-kind").value = sc.kind || "simdiki"; $("#sc-note").value = sc.note || "";
+  for (const [id, k] of CFG_FIELDS) $("#" + id).value = sc.config[k];
+  for (const [id, k] of BAT_FIELDS) $("#" + id).value = sc.config.batt[k];
+  $("#sc-status").textContent = sc.sid ? "Kayıtlı senaryo. Değişiklikler Kaydet'e basınca saklanır." : "Hazır örnek. Değişikliklerini saklamak için yeni senaryo olarak kaydet.";
+  $("#csv-status").textContent = S.profileMap ? `${S.profileMap.size} ev için profil yüklü` : "Sentetik profil";
+  resetDelete();
+  renderHouseholds(); renderScenarioLists();
+}
+function renderHouseholds() {
+  const hs = S.sc.households, tb = $("#hh");
+  tb.innerHTML = `<thead><tr><th>Kimlik</th><th>Ad</th><th>Tür</th><th>PV (kWp)</th><th>Tüketim ölçeği</th><th>Batarya (kWh)</th><th>Katılım günü</th><th>Aktif</th><th></th></tr></thead><tbody></tbody>`;
+  const body = tb.querySelector("tbody");
+  hs.forEach((x, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input data-k="id" aria-label="Kimlik"></td><td><input data-k="name" aria-label="Ad"></td><td><select data-k="type" aria-label="Tür"><option value="prosumer">Prosumer</option><option value="consumer">Consumer</option></select></td>
+      <td><input data-k="pvKwp" type="number" step="0.1" min="0" aria-label="PV"></td><td><input data-k="loadScale" type="number" step="0.05" min="0.05" aria-label="Tüketim ölçeği"></td><td><input data-k="battKwh" type="number" step="0.5" min="0" aria-label="Batarya"></td>
+      <td><input data-k="joinDay" type="number" min="1" max="14" aria-label="Katılım günü"></td><td><input data-k="active" type="checkbox" aria-label="Aktif"></td><td><button class="iconbtn" type="button" aria-label="Evi sil">✕</button></td>`;
+    for (const inp of tr.querySelectorAll("[data-k]")) {
+      const k = inp.dataset.k;
+      if (inp.type === "checkbox") inp.checked = x.active !== false; else inp.value = x[k] ?? "";
+      if ((k === "pvKwp" || k === "battKwh") && x.type === "consumer") inp.disabled = true;
+      inp.id = `hh-${i}-${k}`;
+      inp.addEventListener("change", () => {
+        if (k === "active") x.active = inp.checked;
+        else if (k === "id" || k === "name" || k === "type") x[k] = inp.value.trim() || x[k];
+        else { const v = parseFloat(inp.value); if (isFinite(v) && v >= 0) x[k] = k === "joinDay" ? Math.max(1, Math.round(v)) : v; else inp.value = x[k]; }
+        if (k === "type") { if (x.type === "consumer") { x.pvKwp = 0; x.battKwh = 0; } else { x.pvKwp = x.pvKwp || 5; x.battKwh = x.battKwh || 10; } renderHouseholds(); }
+        scheduleRecompute();
+      });
+    }
+    tr.querySelector(".iconbtn").onclick = () => { hs.splice(i, 1); renderHouseholds(); scheduleRecompute(); };
+    body.appendChild(tr);
+  });
+  const np = hs.filter((x) => x.type === "prosumer").length, fut = hs.filter((x) => (+x.joinDay || 1) > 1).length;
+  $("#hh-sum").textContent = `${hs.length} ev · ${np} prosumer · ${hs.length - np} consumer` + (fut ? ` · ${fut} gelecekte katılacak` : "");
+}
+function nextId() { let m = 0; for (const x of S.sc.households) { const k = parseInt(String(x.id).replace(/\D/g, ""), 10); if (isFinite(k)) m = Math.max(m, k); } return m + 1; }
+let rcTimer = null;
+function scheduleRecompute() { clearTimeout(rcTimer); rcTimer = setTimeout(() => { if (!S.sc.households.filter((x) => x.active !== false).length) { toast("En az bir aktif ev gerekli."); return; } recompute(true); }, 250); }
+function readConfig() {
+  for (const [id, k, lo, hi, int] of CFG_FIELDS) { let v = parseFloat($("#" + id).value); if (!isFinite(v)) continue; v = clamp(v, lo, hi); S.sc.config[k] = int ? Math.round(v) : v; }
+  for (const [id, k, lo, hi] of BAT_FIELDS) { const v = parseFloat($("#" + id).value); if (isFinite(v)) S.sc.config.batt[k] = clamp(v, lo, hi); }
+  const b = S.sc.config.batt; if (b.socMin >= b.socMax) b.socMin = Math.max(0, b.socMax - 0.05);
+  if (S.sc.config.retail <= S.sc.config.feedIn) { toast("Perakende fiyatı geri alım fiyatından yüksek olmalı."); S.sc.config.retail = S.sc.config.feedIn + 0.1; $("#c-retail").value = S.sc.config.retail.toFixed(2); }
+  scheduleRecompute();
+}
+function resetDelete() { $("#del-wrap").innerHTML = '<button class="btn danger" type="button" id="del">Sil</button>'; $("#del").disabled = !S.sc.sid; $("#del").onclick = askDelete; }
+function askDelete() {
+  $("#del-wrap").innerHTML = '<span class="row"><span class="note">Silinsin mi?</span><button class="btn danger" type="button" id="del-yes">Evet, sil</button><button class="btn" type="button" id="del-no">Vazgeç</button></span>';
+  $("#del-no").onclick = resetDelete;
+  $("#del-yes").onclick = async () => { try { await store.remove(S.sc.sid); toast("Silindi: " + S.sc.name); delete S.sc.sid; fillEditor(); } catch (e) { toast("Silinemedi: " + (e.message || e.code || e)); resetDelete(); } };
+}
+async function saveScenario(asNew) {
+  S.sc.name = $("#sc-name").value.trim() || "Adsız senaryo"; S.sc.kind = $("#sc-kind").value; S.sc.note = $("#sc-note").value.trim();
+  if (asNew || !S.sc.sid) { delete S.sc.sid; delete S.sc.pid; }
+  try { await store.save(S.sc); toast("Kaydedildi: " + S.sc.name); fillEditor(); }
+  catch (e) { toast("Kaydedilemedi: " + (e.message || e.code || e)); }
+}
+function scenarioJson() { const o = { name: S.sc.name, kind: S.sc.kind, note: S.sc.note || "", config: S.sc.config, households: S.sc.households }; if (S.sc.profileCsv) o.profileCsv = S.sc.profileCsv; return JSON.stringify(o, null, 2); }
+function resultsCsv() {
+  const r = S.runs.cda, ra = S.runs.logging, lines = ["step,day,time,generation_kwh,consumption_kwh,grid_import_kwh,grid_export_kwh,local_traded_kwh,trade_count,avg_trade_price,avg_soc,baseline_grid_import_kwh"];
+  for (const s of r.steps) { const lab = timeLabel(s.t).split(" · "); lines.push([s.t, lab[0].replace("Gün ", ""), lab[1], s.gen.toFixed(5), s.cons.toFixed(5), s.imp.toFixed(5), s.exp.toFixed(5), s.local.toFixed(5), s.n, s.avgP == null ? "" : s.avgP.toFixed(4), s.soc == null ? "" : s.soc.toFixed(4), ra.steps[s.t].imp.toFixed(5)].join(",")); }
+  return lines.join("\n");
+}
+let downloadsApi = null;
+async function saveFile(filename, text, mime) {
+  if (downloadsApi) {
+    try { await downloadsApi.save({ filename, data: new Blob([text], { type: mime }) }); toast("İndirildi: " + filename); return; }
+    catch (e) { if (e && e.code === "declined") { toast("İndirme iptal edildi."); return; } }
+  }
+  try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = filename; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); toast("İndirme başlatıldı: " + filename); }
+  catch (e) { toast("Bu görünümde indirme yapılamıyor. JSON'u kopyala düğmesini kullan."); }
+}
+function importScenario(text) {
+  let o; try { o = JSON.parse(text); } catch (e) { toast("JSON okunamadı: " + e.message); return; }
+  if (!o || !Array.isArray(o.households) || !o.households.length) { toast("JSON'da en az bir ev içeren households listesi olmalı."); return; }
+  const hs = o.households.map((x, i) => ({ id: String(x.id || "H" + String(i + 1).padStart(2, "0")), name: String(x.name || "Ev-" + (i + 1)), type: x.type === "consumer" ? "consumer" : "prosumer", pvKwp: Math.max(0, +x.pvKwp || 0), loadScale: Math.max(0.05, +x.loadScale || 1), battKwh: Math.max(0, +x.battKwh || 0), joinDay: Math.max(1, Math.round(+x.joinDay || 1)), active: x.active !== false }));
+  const cfg = Object.assign(DEFAULT_CONFIG(), o.config || {}); cfg.batt = Object.assign(DEFAULT_CONFIG().batt, (o.config || {}).batt || {});
+  loadScenario({ name: String(o.name || "İçe aktarılan senaryo"), kind: o.kind === "gelecek" ? "gelecek" : "simdiki", note: String(o.note || ""), config: cfg, households: hs, profileCsv: typeof o.profileCsv === "string" ? o.profileCsv : undefined });
+  toast("Senaryo yüklendi. Saklamak için kaydet.");
+}
+function applyCsv(text) {
+  try { const m = parseProfileCsv(text); S.sc.profileCsv = text; S.profileMap = m; const matched = S.sc.households.filter((x) => m.has(x.id)).length; $("#csv-status").textContent = `${m.size} ev okundu, ${matched} tanesi tablodaki evlerle eşleşti`; recompute(true); toast("Profil uygulandı."); }
+  catch (e) { $("#csv-status").textContent = e.message; toast(e.message); }
+}
+
+/* ================= Routing, playback, wiring ================= */
+const VIEWS = ["mantik", "simulasyon", "sonuclar", "veri"];
+function route() {
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "mantik";
+  for (const x of VIEWS) $("#v-" + x).hidden = x !== v;
+  $$(".tabs a").forEach((a) => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  if (v === "mantik") renderStages();
+}
+function renderAll() {
+  $("#sim-scen-name").textContent = scenLabel();
+  buildCharts(); renderStep(); renderResults(); renderStages();
+}
+let lastTs = 0, acc = 0;
+function loop(ts) {
+  if (!S.playing) return;
+  const dt = lastTs ? (ts - lastTs) / 1000 : 0; lastTs = ts; acc += dt * S.speed;
+  if (acc >= 1) { const k = Math.floor(acc); acc -= k; S.t = (S.t + k) % run().T; renderStep(); }
+  requestAnimationFrame(loop);
+}
+function setPlaying(p) { S.playing = p; $("#play").textContent = p ? "❚❚ Duraklat" : "▶ Oynat"; $("#play").setAttribute("aria-label", p ? "Duraklat" : "Oynat"); if (p) { lastTs = 0; acc = 0; requestAnimationFrame(loop); } }
+function setBackend(b) { S.backend = b; $("#be-cda").setAttribute("aria-pressed", b === "cda"); $("#be-log").setAttribute("aria-pressed", b === "logging"); buildScenes(); buildCharts(); renderStep(); }
+
+function wire() {
+  window.addEventListener("hashchange", route);
+  $("#play").onclick = () => setPlaying(!S.playing);
+  $("#stepf").onclick = () => { setPlaying(false); seek(S.t + 1); };
+  $("#stepb").onclick = () => { setPlaying(false); seek(S.t - 1); };
+  $("#scrub").addEventListener("input", (e) => seek(+e.target.value));
+  $$("#speed button").forEach((b) => b.onclick = () => { S.speed = +b.dataset.s; $$("#speed button").forEach((x) => x.setAttribute("aria-pressed", x === b)); });
+  $("#be-cda").onclick = () => setBackend("cda"); $("#be-log").onclick = () => setBackend("logging");
+  $$("#ex-pick button").forEach((b) => b.onclick = () => { S.exHour = b.dataset.h; $$("#ex-pick button").forEach((x) => x.setAttribute("aria-pressed", x === b)); renderStages(); });
+  for (const [id] of [...CFG_FIELDS, ...BAT_FIELDS]) $("#" + id).addEventListener("change", readConfig);
+  $$("#season-quick button").forEach((b) => b.onclick = () => { $("#c-start").value = b.dataset.d; readConfig(); toast("Başlangıç: " + dateLabel(+b.dataset.d)); });
+  $("#add-p").onclick = () => { const k = nextId(); S.sc.households.push({ id: "H" + String(k).padStart(2, "0"), name: "Prosumer-" + k, type: "prosumer", pvKwp: 5, loadScale: 1, battKwh: 10, joinDay: 1, active: true }); renderHouseholds(); scheduleRecompute(); };
+  $("#add-c").onclick = () => { const k = nextId(); S.sc.households.push({ id: "H" + String(k).padStart(2, "0"), name: "Consumer-" + k, type: "consumer", pvKwp: 0, loadScale: 1, battKwh: 0, joinDay: 1, active: true }); renderHouseholds(); scheduleRecompute(); };
+  $("#gen").onclick = () => { const np = clamp(Math.round(+$("#g-np").value || 0), 0, 40), nc = clamp(Math.round(+$("#g-nc").value || 0), 0, 40); if (np + nc < 1) { toast("En az bir ev gerekli."); return; } S.sc.households = genHouseholds(np, nc, Math.max(0.5, +$("#g-pv").value || 5), Math.max(0, +$("#g-bt").value || 0), S.sc.config.seed); renderHouseholds(); scheduleRecompute(); toast(`${np + nc} ev oluşturuldu.`); };
+  $("#save").onclick = () => saveScenario(false);
+  $("#save-as").onclick = () => saveScenario(true);
+  $("#exp-json").onclick = () => saveFile((S.sc.name || "senaryo").replace(/[^\wçğıöşüÇĞİÖŞÜ-]+/g, "_") + ".json", scenarioJson(), "application/json");
+  $("#exp-csv").onclick = () => saveFile("sonuclar.csv", resultsCsv(), "text/csv");
+  $("#copy-json").onclick = () => { const txt = scenarioJson(); navigator.clipboard.writeText(txt).then(() => toast("JSON panoya kopyalandı."), () => { const ta = $("#imp-text"); ta.value = txt; ta.select(); toast("Metin kutusuna yazıldı; seçip kopyalayabilirsin."); }); };
+  $("#imp-json").onclick = () => importScenario($("#imp-text").value);
+  $("#imp-file").addEventListener("change", (e) => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importScenario(String(rd.result)); rd.readAsText(f); e.target.value = ""; });
+  $("#csv-load").onclick = () => applyCsv($("#csv-text").value);
+  $("#csv-file").addEventListener("change", (e) => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { $("#csv-text").value = String(rd.result).slice(0, 5000); applyCsv(String(rd.result)); }; rd.readAsText(f); e.target.value = ""; });
+  $("#csv-clear").onclick = () => { delete S.sc.profileCsv; S.profileMap = null; $("#csv-status").textContent = "Sentetik profil"; recompute(true); };
+}
+
+wire();
+renderMesh();
+loadScenario(PRESETS[0]);
+route();
+store.init();
+(async () => { try { if (window.claude && window.claude.use) downloadsApi = await window.claude.use("downloads"); } catch (e) { downloadsApi = null; } })();
+</script>
+
+</body>
+</html>
