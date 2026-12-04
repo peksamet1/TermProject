@@ -26,6 +26,7 @@ from mesa import Agent
 
 from microgrid.agents.battery import Battery
 from microgrid.agents.strategy import TradingStrategy
+from microgrid.config import STANDARD
 from microgrid.market.base import OrderSide
 from microgrid.profiles.base import EnergyProfile
 
@@ -47,11 +48,17 @@ class HouseholdAgent(Agent, ABC):
         consumption_profile: EnergyProfile,
         strategy: TradingStrategy,
         battery: Battery | None = None,
+        consumption_type: str = STANDARD,
+        trading_type: str = STANDARD,
     ) -> None:
         super().__init__(model)
         self.consumption_profile = consumption_profile
         self.strategy = strategy
         self.battery = battery
+        # Behavior types (``BehaviorConfig``), kept for the record only. They
+        # are never put on the wire: a neighbour sees orders, not types.
+        self.consumption_type = consumption_type
+        self.trading_type = trading_type
         self.generation_scale = 1.0
         self.load_scale = 1.0
 
@@ -167,12 +174,16 @@ class ProsumerAgent(HouseholdAgent):
         consumption_profile: EnergyProfile,
         strategy: TradingStrategy,
         battery: Battery | None = None,
+        consumption_type: str = STANDARD,
+        trading_type: str = STANDARD,
     ) -> None:
         super().__init__(
             model,
             consumption_profile=consumption_profile,
             strategy=strategy,
             battery=battery,
+            consumption_type=consumption_type,
+            trading_type=trading_type,
         )
         self.solar_profile = solar_profile
 

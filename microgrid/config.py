@@ -10,6 +10,7 @@ agent or model code. Unit conventions:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -62,6 +63,8 @@ class SimulationConfig:
     seed: int = 42
     # CommConfig is defined at the end of this module, hence the lambda.
     comm: CommConfig = field(default_factory=lambda: CommConfig())
+    # Off by default (both shares 0): every household is "standard".
+    behavior: BehaviorConfig = field(default_factory=lambda: BehaviorConfig())
 
     @property
     def step_hours(self) -> float:
@@ -95,3 +98,179 @@ class CommConfig:
     # Raise RLIMIT_NOFILE before building the mesh; skipped with a warning on
     # platforms without the ``resource`` module (Windows).
     raise_fd_limit: bool = True
+
+
+# --- Behavior diversity (Phase 2 extension) --------------------------------
+# Every number below is an assumption, not a measured value; the README's
+# assumptions table lists them. Appended at the end for the same reason as
+# CommConfig above.
+
+STANDARD = "standard"
+CONSUMPTION_TYPES = (STANDARD, "night_shift", "home_office", "ev_owner", "low_usage")
+TRADING_TYPES = (
+    STANDARD, "opportunist", "cheap_seller", "eager_buyer", "bargain_buyer", "night_seller",
+)  # fmt: skip
+# Trading types a household can only take with PV (it must have something to
+# sell) or with PV and a battery (it sells from storage). The rest fit anyone.
+SELLER_TRADING_TYPES = ("opportunist", "cheap_seller")
+BATTERY_TRADING_TYPES = ("night_seller",)
+
+
+def _check_window(start: float, end: float, name: str) -> None:
+    for hour in (start, end):
+        if not math.isfinite(hour) or not 0 <= hour < 24:
+            raise ValueError(f"{name}: window hours must lie in [0, 24)")
+
+
+def _check_fraction(value: float, name: str) -> None:
+    if not math.isfinite(value) or not 0 <= value <= 1:
+        raise ValueError(f"{name} must lie in [0, 1]")
+
+
+@dataclass
+class ConsumptionBehavior:
+    """How one consumption type reshapes the synthetic load curve.
+
+    The defaults leave ``ConsumptionProfile`` unchanged. ``scale`` multiplies
+    the per-home 0.7-1.3 draw instead of replacing it, so the draw order on
+    the shared rng stays the same. A window with ``start > end`` wraps past
+    midnight; ``start == end`` means no window.
+    """
+
+    scale: float = 1.0
+    morning_peak_factor: float = 1.0
+    evening_peak_factor: float = 1.0
+    window_start_hour: float = 0.0
+    window_end_hour: float = 0.0
+    window_factor: float = 1.0
+    extra_peak_kw: float = 0.0
+    extra_peak_hour: float = 0.0
+    extra_peak_sigma_hours: float = 1.0
+
+    def validate(self, name: str) -> None:
+        if not math.isfinite(self.scale) or self.scale <= 0:
+            raise ValueError(f"{name}: scale must be positive")
+        for label in ("morning_peak_factor", "evening_peak_factor", "window_factor", "extra_peak_kw"):
+            value = getattr(self, label)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name}: {label} must be non-negative")
+        _check_window(self.window_start_hour, self.window_end_hour, name)
+        _check_window(self.extra_peak_hour, self.extra_peak_hour, name)
+        if not math.isfinite(self.extra_peak_sigma_hours) or self.extra_peak_sigma_hours <= 0:
+            raise ValueError(f"{name}: extra_peak_sigma_hours must be positive")
+
+
+@dataclass
+class TradingBehavior:
+    """How one trading type prices its orders (``TradingStrategy``).
+
+    ``soc_pricing`` False keeps the margin fixed whatever the battery holds.
+    The window fields are read only by ``night_seller``: inside the window it
+    sells from storage at ``window_sell_margin`` and keeps ``reserve_soc``.
+    """
+
+    sell_margin: float = 0.25
+    buy_margin: float = 0.25
+    soc_pricing: bool = True
+    window_start_hour: float = 0.0
+    window_end_hour: float = 0.0
+    window_sell_margin: float = 0.25
+    reserve_soc: float = 0.0
+
+    def validate(self, name: str) -> None:
+        _check_fraction(self.sell_margin, f"{name}: sell_margin")
+        _check_fraction(self.buy_margin, f"{name}: buy_margin")
+        _check_fraction(self.window_sell_margin, f"{name}: window_sell_margin")
+        _check_fraction(self.reserve_soc, f"{name}: reserve_soc")
+        _check_window(self.window_start_hour, self.window_end_hour, name)
+
+
+def _default_consumption_types() -> dict[str, ConsumptionBehavior]:
+    return {
+        STANDARD: ConsumptionBehavior(),
+        # Night shift worker: higher load overnight, asleep at the morning peak.
+        "night_shift": ConsumptionBehavior(
+            morning_peak_factor=0.0, window_start_hour=22.0, window_end_hour=6.0, window_factor=1.75
+        ),
+        # Works from home: higher load during office hours.
+        "home_office": ConsumptionBehavior(
+            window_start_hour=9.0, window_end_hour=17.0, window_factor=1.5
+        ),
+        # Electric car charged after coming home.
+        "ev_owner": ConsumptionBehavior(
+            extra_peak_kw=1.5, extra_peak_hour=21.5, extra_peak_sigma_hours=1.0
+        ),
+        # Single-person or elderly household.
+        "low_usage": ConsumptionBehavior(scale=0.6, evening_peak_factor=0.5),
+    }
+
+
+def _default_trading_types() -> dict[str, TradingBehavior]:
+    # Band = retail - feed-in = 2.30 TL/kWh at the default tariff.
+    return {
+        STANDARD: TradingBehavior(),
+        "opportunist": TradingBehavior(sell_margin=0.9, soc_pricing=False),  # asks 3.27
+        "cheap_seller": TradingBehavior(sell_margin=0.05, soc_pricing=False),  # asks ~1.32
+        "eager_buyer": TradingBehavior(buy_margin=0.0, soc_pricing=False),  # bids 3.50
+        "bargain_buyer": TradingBehavior(buy_margin=0.9, soc_pricing=False),  # bids 1.43
+        "night_seller": TradingBehavior(
+            window_start_hour=18.0, window_end_hour=23.0, window_sell_margin=0.9, reserve_soc=0.30
+        ),
+    }
+
+
+def _equal_weights(types: tuple[str, ...]) -> dict[str, float]:
+    return {name: 1.0 for name in types if name != STANDARD}
+
+
+@dataclass
+class BehaviorConfig:
+    """Behavior diversity: a share of the households gets a non-standard
+    consumption type (axis A) and, independently, a trading type (axis B).
+
+    With both shares at 0 (the default) nothing is assigned and the run is
+    identical to one without this config. ``*_weights`` say which non-standard
+    type a selected home gets; a type the home cannot take is left out and the
+    rest renormalized.
+    """
+
+    consumption_share: float = 0.0
+    trading_share: float = 0.0
+    consumption_weights: dict[str, float] = field(
+        default_factory=lambda: _equal_weights(CONSUMPTION_TYPES)
+    )
+    trading_weights: dict[str, float] = field(
+        default_factory=lambda: _equal_weights(TRADING_TYPES)
+    )
+    consumption_types: dict[str, ConsumptionBehavior] = field(
+        default_factory=_default_consumption_types
+    )
+    trading_types: dict[str, TradingBehavior] = field(default_factory=_default_trading_types)
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        """Raise ValueError on a bad share, weight, type name or parameter.
+
+        Also called by the model, so a config edited after construction is
+        checked before it is used.
+        """
+        for axis, share, weights, params, known in (
+            ("consumption", self.consumption_share, self.consumption_weights,
+             self.consumption_types, CONSUMPTION_TYPES),
+            ("trading", self.trading_share, self.trading_weights,
+             self.trading_types, TRADING_TYPES),
+        ):  # fmt: skip
+            _check_fraction(share, f"{axis}_share")
+            for name, weight in weights.items():
+                if name not in known or name == STANDARD:
+                    raise ValueError(f"unknown {axis} type {name!r} in {axis}_weights")
+                if not math.isfinite(weight) or weight < 0:
+                    raise ValueError(f"{axis}_weights[{name!r}] must be non-negative")
+            if share > 0 and sum(weights.values()) <= 0:
+                raise ValueError(f"{axis}_weights must have a positive total when {axis}_share > 0")
+            if set(params) != set(known):
+                raise ValueError(f"{axis}_types must define exactly {known}")
+            for name, behavior in params.items():
+                behavior.validate(name)

@@ -17,11 +17,16 @@ from microgrid.agents.household import (
     HouseholdState,
     ProsumerAgent,
 )
-from microgrid.config import SimulationConfig
+from microgrid.config import (
+    SELLER_TRADING_TYPES,
+    STANDARD,
+    BehaviorConfig,
+    SimulationConfig,
+)
 from microgrid.comm.protocol import make_status_message
 from microgrid.market.base import LoggingMarket, OrderSide
 from microgrid.market.cda import CDAMarket
-from microgrid.model import MicrogridModel
+from microgrid.model import MicrogridModel, assign_behaviors
 from microgrid.profiles.consumption import ConsumptionProfile
 from microgrid.profiles.solar import SolarProfile
 
@@ -461,3 +466,46 @@ def test_status_hook_does_not_shift_the_shared_rng(backend, market_cls, monkeypa
     }
     pd.testing.assert_frame_equal(hooked_model_df, plain_model_df)
     pd.testing.assert_frame_equal(hooked_agent_df, plain_agent_df)
+
+
+# --- Behavior eligibility ----------------------------------------------------
+
+# (has PV, has battery): battery prosumer, prosumer without battery, consumer.
+HOMES = [(True, True), (True, False), (False, False)] * 4
+
+
+def _trading(weights: dict[str, float]) -> list[str]:
+    behavior = BehaviorConfig(trading_share=1.0, trading_weights=weights)
+    return [t for _, t in assign_behaviors(behavior, HOMES, seed=0)]
+
+
+def test_behavior_eligibility():
+    # night_seller needs PV and a battery: the other homes are not eligible.
+    night = _trading({"night_seller": 1.0})
+    assert night == [
+        "night_seller" if home == (True, True) else STANDARD for home in HOMES
+    ]
+    # Seller price types need PV; a consumer has nothing to sell.
+    sellers = _trading({"opportunist": 1.0, "cheap_seller": 1.0})
+    for (has_pv, _), name in zip(HOMES, sellers):
+        assert (name in SELLER_TRADING_TYPES) == has_pv
+    # Buyer price types fit every home.
+    assert _trading({"bargain_buyer": 1.0}) == ["bargain_buyer"] * len(HOMES)
+    # Mixed weights: a consumer only ever draws a buyer type.
+    mixed = _trading(BehaviorConfig().trading_weights)
+    for (has_pv, _), name in zip(HOMES, mixed):
+        if not has_pv:
+            assert name in ("eager_buyer", "bargain_buyer")
+
+
+def test_model_records_the_assigned_types():
+    config = SimulationConfig(behavior=BehaviorConfig(trading_share=1.0))
+    model = MicrogridModel(config=config, seed=5)
+    model.step()
+    agent_df = model.datacollector.get_agent_vars_dataframe()
+    for agent in model.agents:
+        row = agent_df.xs(agent.unique_id, level="AgentID").iloc[-1]
+        assert row["TradingType"] == agent.trading_type != STANDARD
+        assert row["ConsumptionType"] == agent.consumption_type == STANDARD
+        if isinstance(agent, ConsumerAgent):
+            assert agent.trading_type in ("eager_buyer", "bargain_buyer")
