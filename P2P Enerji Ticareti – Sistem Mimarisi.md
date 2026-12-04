@@ -190,10 +190,17 @@ experiments/            perf_scale.py (Faz 5), analyze.py (Faz 6)
 tests/
 run.py                  tek koşu, konsol özeti + grafik
 app.py                  SolaraViz geliştirme paneli, yalnızca cda/logging
+web/                    index.html, tek dosyalık tarayıcı simülatörü (istisna, aşağıda)
 requirements.txt
 ```
 
 `app.py` mevcut bir geliştirme panelidir; üretime hazır bir arayüz değildir (PSD 5.2) ve ZeroMQ soketleri açmaması için yalnızca süreç içi backend'lerle çalışır.
+
+**İstisna: `web/`.** Ekip kararıyla (#10) yapıya sonradan eklendi. Kurulum gerektirmeyen, tek dosyalık bir tanıtım arayüzüdür. Python modelini çağırmaz; kuralları JavaScript'te yeniden uygular. Bu yüzden:
+
+- Ölçümün kaynağı değildir. Rapora giren her sayı `experiments/` altındaki Python koşularından gelir.
+- Python tarafında ajan veya piyasa kuralı değişirse (ör. Faz 6'daki doluluğa göre pay) `web/index.html` ayrıca güncellenmelidir. Aksi halde iki uygulama birbirinden ayrışır.
+- Üretime hazır arayüz değildir (PSD 5.2). Tek dış bağlantısı yazı tipleri için Google Fonts'tur; çevrimdışıyken sistem yazı tipine düşer.
 
 | Kategori | Araç (PSD Tablo 1) | Not |
 | --- | --- | --- |
