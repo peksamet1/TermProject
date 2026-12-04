@@ -116,6 +116,16 @@ SELLER_TRADING_TYPES = ("opportunist", "cheap_seller")
 BATTERY_TRADING_TYPES = ("night_seller",)
 
 
+def in_window(hour: float, start: float, end: float) -> bool:
+    """Whether ``hour`` falls in [start, end). ``start > end`` wraps past
+    midnight; ``start == end`` is no window at all."""
+    if start == end:
+        return False
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
 def _check_window(start: float, end: float, name: str) -> None:
     for hour in (start, end):
         if not math.isfinite(hour) or not 0 <= hour < 24:

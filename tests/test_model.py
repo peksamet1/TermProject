@@ -387,3 +387,27 @@ def test_consumption_types_keep_the_per_home_scale_draw():
         sorted(off.agents, key=lambda x: x.unique_id), sorted(on.agents, key=lambda x: x.unique_id)
     ):
         assert b.consumption_profile.scale == a.consumption_profile.scale * 0.6
+
+
+
+@pytest.mark.parametrize("backend", ["cda", "logging"])
+def test_night_seller_never_sells_into_its_reserve(backend):
+    """Inside 18:00-23:00 a night seller's SoC never ends a step below
+    reserve_soc (or soc_min), and it does discharge there."""
+    config = _golden_config(
+        backend, trading_share=1.0, trading_weights={"night_seller": 1.0}
+    )
+    behavior = config.behavior.trading_types["night_seller"]
+    with MicrogridModel(config=config) as model:
+        model.run()
+        agent_df = model.datacollector.get_agent_vars_dataframe()
+        model_df = model.datacollector.get_model_vars_dataframe()
+    sellers = agent_df[agent_df["TradingType"] == "night_seller"]
+    assert len(sellers) > 0
+    assert model_df["ConstraintViolations"].sum() == 0
+    assert (sellers["SoC"] >= config.battery.soc_min - 1e-9).all()
+    # Agent rows are keyed by Mesa time: row t holds step t - 1 (hour of its start).
+    hour = (sellers.index.get_level_values("Step") - 1) % config.steps_per_day * config.step_hours
+    window = sellers[(hour >= behavior.window_start_hour) & (hour < behavior.window_end_hour)]
+    assert (window["SoC"] >= behavior.reserve_soc - 1e-9).all()
+    assert (window["BatteryFlow"] < 0).any()

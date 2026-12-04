@@ -341,6 +341,10 @@ class MicrogridModel(Model):
             sell_margin=behavior.sell_margin,
             buy_margin=behavior.buy_margin,
             soc_pricing=behavior.soc_pricing,
+            window_start_hour=behavior.window_start_hour,
+            window_end_hour=behavior.window_end_hour,
+            window_sell_margin=behavior.window_sell_margin,
+            reserve_soc=behavior.reserve_soc,
         )
 
     @staticmethod

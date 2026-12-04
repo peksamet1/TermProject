@@ -25,13 +25,22 @@ types (``TradingBehavior`` in ``microgrid.config``) use it with wide margins,
 e.g. an opportunist asking 3.27 or a bargain buyer bidding 1.43 at the default
 tariff. Such orders can miss the other side's price, which is what makes the
 CDA's price priority decide the outcome.
+
+A sell window (``night_seller``) makes a battery home speculate on time.
+Outside the window it stores its *whole* surplus (no SoC share). Inside it
+discharges whatever lies above ``reserve_soc``: that covers its own deficit
+first and the rest is sold at ``feed-in + window_sell_margin x band``. The
+reserve is not touched inside the window, not even for the home's own load
+(it then buys); it is kept for the night after the window. It needs the hour of the day,
+so ``battery_target`` and ``make_order`` take an optional ``hour``; with
+``hour`` None, or no window, every strategy keeps the rules above.
 """
 
 from __future__ import annotations
 
 import math
 
-from microgrid.config import TariffConfig
+from microgrid.config import TariffConfig, in_window
 from microgrid.market.base import Order, OrderSide
 
 
@@ -44,18 +53,35 @@ class TradingStrategy:
         buy_margin: float = 0.25,
         min_order_kwh: float = 0.01,
         soc_pricing: bool = True,
+        window_start_hour: float = 0.0,
+        window_end_hour: float = 0.0,
+        window_sell_margin: float = 0.25,
+        reserve_soc: float = 0.0,
     ) -> None:
         if not 0 <= sell_margin <= 1 or not 0 <= buy_margin <= 1:
             raise ValueError("margins must be fractions in [0, 1]")
+        if not 0 <= window_sell_margin <= 1 or not 0 <= reserve_soc <= 1:
+            raise ValueError("window_sell_margin and reserve_soc must be fractions in [0, 1]")
         self.tariff = tariff
         self.sell_margin = sell_margin
         self.buy_margin = buy_margin
         self.min_order_kwh = min_order_kwh
         self.soc_pricing = soc_pricing
+        self.window_start_hour = window_start_hour
+        self.window_end_hour = window_end_hour
+        self.window_sell_margin = window_sell_margin
+        self.reserve_soc = reserve_soc
 
     @property
     def _band(self) -> float:
         return self.tariff.retail_tl_per_kwh - self.tariff.feed_in_tl_per_kwh
+
+    @property
+    def has_sell_window(self) -> bool:
+        return self.window_start_hour != self.window_end_hour
+
+    def _selling_now(self, hour: float | None) -> bool:
+        return hour is not None and in_window(hour, self.window_start_hour, self.window_end_hour)
 
     @staticmethod
     def fullness(soc: float | None, soc_min: float | None, soc_max: float | None) -> float | None:
@@ -73,7 +99,16 @@ class TradingStrategy:
             return None
         return min(1.0, max(0.0, (soc - soc_min) / span))
 
-    def battery_target(self, net_kwh: float, fullness: float | None) -> float:
+    def battery_target(
+        self,
+        net_kwh: float,
+        fullness: float | None,
+        *,
+        hour: float | None = None,
+        soc: float | None = None,
+        capacity_kwh: float | None = None,
+        one_way_efficiency: float = 1.0,
+    ) -> float:
         """How much of this step's net the battery is asked to take.
 
         Positive is a charge target (kWh drawn from the household), negative a
@@ -82,7 +117,19 @@ class TradingStrategy:
         fullness ``s`` splits it: charge ``(1 − s) × net`` on a surplus,
         discharge ``s × |net|`` on a deficit. Power and the SoC window are
         applied later by ``plan_charge`` / ``plan_discharge``.
+
+        With a sell window and ``hour`` given: inside the window the target
+        is ``-sellable``, what the battery holds above ``reserve_soc``
+        (``soc``, ``capacity_kwh``, after the discharge loss), whatever the
+        net; outside it a surplus is stored whole.
         """
+        if self.has_sell_window and hour is not None and fullness is not None:
+            if self._selling_now(hour):
+                if soc is None or capacity_kwh is None:
+                    raise ValueError("a sell window needs soc and capacity_kwh")
+                return -max(0.0, (soc - self.reserve_soc) * capacity_kwh * one_way_efficiency)
+            if net_kwh > 0:
+                return net_kwh
         if fullness is None or net_kwh == 0.0:
             return net_kwh
         if net_kwh > 0:
@@ -108,11 +155,15 @@ class TradingStrategy:
         soc: float | None = None,
         soc_min: float | None = None,
         soc_max: float | None = None,
+        hour: float | None = None,
     ) -> Order | None:
         """Return a SELL order for a surplus, a BUY order for a deficit, or
-        None when the residual is negligible."""
+        None when the residual is negligible. Inside a sell window the ask
+        is the fixed ``window_sell_margin`` price."""
         level = self.fullness(soc, soc_min, soc_max) if self.soc_pricing else None
-        if residual_kwh >= self.min_order_kwh:
+        if residual_kwh >= self.min_order_kwh and self._selling_now(hour):
+            price = self.tariff.feed_in_tl_per_kwh + self.window_sell_margin * self._band
+        elif residual_kwh >= self.min_order_kwh:
             price = self.sell_price(fullness=level)
         elif residual_kwh <= -self.min_order_kwh:
             price = self.buy_price(fullness=level)

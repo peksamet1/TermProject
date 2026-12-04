@@ -21,6 +21,7 @@ from microgrid.agents.household import (
 from microgrid.config import (
     SELLER_TRADING_TYPES,
     STANDARD,
+    TRADING_TYPES,
     BehaviorConfig,
     SimulationConfig,
     TariffConfig,
@@ -586,3 +587,103 @@ def test_each_home_gets_its_own_strategy():
     assert (standard.sell_margin, standard.buy_margin, standard.soc_pricing) == (
         default.sell_margin, default.buy_margin, default.soc_pricing,
     )
+
+
+# --- Night seller ----------------------------------------------------------------
+
+EVENING = 76  # 19:00, inside the 18:00-23:00 window
+NIGHT = 12  # 03:00
+NOON = 48
+
+
+def night_home(model, *, generation_kwh, consumption_kwh, soc):
+    return make_prosumer(
+        model, type_strategy("night_seller"),
+        generation_kwh=generation_kwh, consumption_kwh=consumption_kwh,
+        battery=make_battery(initial_soc=soc),  # lossless, window [0, 1]
+    )
+
+
+def step_at(model, agent, step):
+    model.current_step = step
+    agent.step()
+    return model.market.orders[-1] if model.market.orders else None
+
+
+def test_night_seller_discharges_and_sells_high_in_the_window():
+    model = empty_model()
+    home = night_home(model, generation_kwh=0.2, consumption_kwh=0.0, soc=0.8)
+    order = step_at(model, home, EVENING)
+    # Power cap: 5 kW x 0.25 h = 1.25 kWh, well below (0.8 - 0.3) x 10.
+    assert home.battery_flow_kwh == pytest.approx(-1.25)
+    assert order.side is OrderSide.SELL
+    assert order.quantity_kwh == pytest.approx(0.2 + 1.25)
+    assert order.price_tl_per_kwh == pytest.approx(1.20 + 0.9 * BAND)
+
+
+def test_night_seller_covers_its_own_deficit_first():
+    model = empty_model()
+    home = night_home(model, generation_kwh=0.0, consumption_kwh=0.5, soc=0.8)
+    order = step_at(model, home, EVENING)
+    assert home.battery_flow_kwh == pytest.approx(-1.25)
+    assert order.side is OrderSide.SELL
+    assert order.quantity_kwh == pytest.approx(1.25 - 0.5)
+
+
+def test_night_seller_keeps_the_reserve_and_buys_below_it():
+    model = empty_model()
+    near = night_home(model, generation_kwh=0.0, consumption_kwh=0.5, soc=0.32)
+    step_at(model, near, EVENING)
+    # Only 0.02 x 10 kWh lies above the reserve: it covers part of the
+    # deficit, the rest is bought.
+    assert near.battery_flow_kwh == pytest.approx(-0.2)
+    assert model.market.orders[-1].side is OrderSide.BUY
+    assert model.market.orders[-1].quantity_kwh == pytest.approx(0.3)
+    below = night_home(model, generation_kwh=0.0, consumption_kwh=0.5, soc=0.25)
+    order = step_at(model, below, EVENING)
+    assert below.battery_flow_kwh == 0.0
+    assert order.side is OrderSide.BUY and order.quantity_kwh == pytest.approx(0.5)
+
+
+def test_night_seller_stores_the_whole_surplus_outside_the_window():
+    model = empty_model()
+    home = night_home(model, generation_kwh=1.0, consumption_kwh=0.0, soc=0.5)
+    assert step_at(model, home, NOON) is None
+    assert home.battery_flow_kwh == pytest.approx(1.0)  # standard: 0.5 x 1.0
+    # What does not fit is sold at the standard SoC price.
+    big = night_home(model, generation_kwh=2.0, consumption_kwh=0.0, soc=0.5)
+    order = step_at(model, big, NOON)
+    assert big.battery_flow_kwh == pytest.approx(1.25)
+    assert order.quantity_kwh == pytest.approx(0.75)
+    assert order.price_tl_per_kwh == pytest.approx(type_strategy(STANDARD).sell_price(fullness=0.5))
+
+
+def test_night_seller_follows_the_standard_rule_for_a_night_deficit():
+    model = empty_model()
+    night = night_home(model, generation_kwh=0.0, consumption_kwh=0.4, soc=0.6)
+    standard = make_prosumer(
+        model, type_strategy(STANDARD), generation_kwh=0.0, consumption_kwh=0.4,
+        battery=make_battery(initial_soc=0.6),
+    )
+    step_at(model, night, NIGHT)
+    night_order = model.market.orders[-1]
+    step_at(model, standard, NIGHT)
+    standard_order = model.market.orders[-1]
+    assert night.battery_flow_kwh == pytest.approx(standard.battery_flow_kwh)
+    assert night_order.price_tl_per_kwh == pytest.approx(standard_order.price_tl_per_kwh)
+
+
+@pytest.mark.parametrize("name", [t for t in TRADING_TYPES if t != STANDARD])
+def test_without_an_hour_every_type_keeps_its_hourless_rule(name):
+    """hour=None (the default) is the pre-night-seller behavior: night_seller
+    then acts exactly like a standard home."""
+    strategy = type_strategy(name)
+    reference = type_strategy(STANDARD if name == "night_seller" else name)
+    for net in (-1.0, 1.0):
+        for fullness in (0.0, 0.5, 1.0):
+            assert strategy.battery_target(net, fullness) == reference.battery_target(net, fullness)
+        kwargs = dict(agent_id=1, residual_kwh=net, step=0, soc=0.5, **SOC_WINDOW)
+        assert (
+            strategy.make_order(**kwargs).price_tl_per_kwh
+            == reference.make_order(**kwargs).price_tl_per_kwh
+        )

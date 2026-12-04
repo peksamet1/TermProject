@@ -117,6 +117,9 @@ class HouseholdAgent(Agent, ABC):
 
     def step(self) -> None:
         t = self.model.current_step
+        # Hour of the day from the step index, never from a profile (rule 5).
+        config = self.model.config
+        hour = (t % config.steps_per_day) * config.step_hours
         # Each profile is read once. Scales apply to that reading only.
         self.generation_kwh = self.generation(t)
         self.consumption_kwh = self.consumption_profile.energy_at(t) * self.load_scale
@@ -130,7 +133,14 @@ class HouseholdAgent(Agent, ABC):
             level = self.strategy.fullness(
                 self.soc, self.battery.soc_min, self.battery.soc_max
             )
-            target = self.strategy.battery_target(net, level)
+            target = self.strategy.battery_target(
+                net,
+                level,
+                hour=hour,
+                soc=self.soc,
+                capacity_kwh=self.battery.capacity_kwh,
+                one_way_efficiency=self.battery.one_way_efficiency,
+            )
             if target > 0:
                 intake = self.battery.plan_charge(target)
                 self.battery_flow_kwh = intake
@@ -149,6 +159,7 @@ class HouseholdAgent(Agent, ABC):
             soc=None if self.battery is None else self.soc,
             soc_min=None if self.battery is None else self.battery.soc_min,
             soc_max=None if self.battery is None else self.battery.soc_max,
+            hour=hour,
         )
         if order is None:
             self.state = HouseholdState.IDLE

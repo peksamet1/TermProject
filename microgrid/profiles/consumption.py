@@ -27,6 +27,7 @@ import math
 
 import numpy as np
 
+from microgrid.config import in_window
 
 MORNING_PEAK_KW = 0.3
 EVENING_PEAK_KW = 0.52
@@ -34,14 +35,6 @@ EVENING_PEAK_KW = 0.52
 
 def _gaussian(hour: float, mean_hour: float, sigma_hours: float) -> float:
     return math.exp(-((hour - mean_hour) ** 2) / (2 * sigma_hours**2))
-
-
-def _in_window(hour: float, start: float, end: float) -> bool:
-    if start == end:
-        return False
-    if start < end:
-        return start <= hour < end
-    return hour >= start or hour < end  # wraps past midnight
 
 
 class ConsumptionProfile:
@@ -100,7 +93,7 @@ class ConsumptionProfile:
             + self.morning_peak_kw * _gaussian(hour, self.morning_peak_hour, 1.5)
             + self.evening_peak_kw * _gaussian(hour, self.evening_peak_hour, 2.0)
         ) * self.scale
-        if _in_window(hour, self.window_start_hour, self.window_end_hour):
+        if in_window(hour, self.window_start_hour, self.window_end_hour):
             load_kw *= self.window_factor
         if self.extra_peak_kw > 0:
             distance = abs(hour - self.extra_peak_hour)
