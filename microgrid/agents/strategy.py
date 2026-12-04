@@ -18,6 +18,13 @@ SoC window. A household without a battery keeps the fixed margin and offers
 its whole net. At the default margins (0.25) every bid stays above every ask,
 so the book still clears on quantity; the share changes how much reaches the
 book, and SoC moves the clearing price.
+
+``soc_pricing=False`` prices both sides at the fixed margin whatever the
+battery holds; the battery share above is unchanged. The trading behavior
+types (``TradingBehavior`` in ``microgrid.config``) use it with wide margins,
+e.g. an opportunist asking 3.27 or a bargain buyer bidding 1.43 at the default
+tariff. Such orders can miss the other side's price, which is what makes the
+CDA's price priority decide the outcome.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ class TradingStrategy:
         sell_margin: float = 0.25,
         buy_margin: float = 0.25,
         min_order_kwh: float = 0.01,
+        soc_pricing: bool = True,
     ) -> None:
         if not 0 <= sell_margin <= 1 or not 0 <= buy_margin <= 1:
             raise ValueError("margins must be fractions in [0, 1]")
@@ -43,6 +51,7 @@ class TradingStrategy:
         self.sell_margin = sell_margin
         self.buy_margin = buy_margin
         self.min_order_kwh = min_order_kwh
+        self.soc_pricing = soc_pricing
 
     @property
     def _band(self) -> float:
@@ -102,7 +111,7 @@ class TradingStrategy:
     ) -> Order | None:
         """Return a SELL order for a surplus, a BUY order for a deficit, or
         None when the residual is negligible."""
-        level = self.fullness(soc, soc_min, soc_max)
+        level = self.fullness(soc, soc_min, soc_max) if self.soc_pricing else None
         if residual_kwh >= self.min_order_kwh:
             price = self.sell_price(fullness=level)
         elif residual_kwh <= -self.min_order_kwh:

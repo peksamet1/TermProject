@@ -181,7 +181,6 @@ class MicrogridModel(Model):
         self.current_step = 0
         if backend not in MARKET_BACKENDS:
             raise ValueError(f"unknown market_backend {backend!r}; use one of {MARKET_BACKENDS}")
-        strategy = TradingStrategy(tariff=self.config.tariff)
         step_hours = self.config.step_hours
 
         self._pv_peak_kw = pv_peak_kw
@@ -204,7 +203,7 @@ class MicrogridModel(Model):
                 self,
                 solar_profile=self._make_solar_profile(i),
                 consumption_profile=self._make_consumption_profile(i, consumption_type),
-                strategy=strategy,
+                strategy=self._make_strategy(trading_type),
                 battery=Battery.from_config(self.config.battery, step_hours),
                 consumption_type=consumption_type,
                 trading_type=trading_type,
@@ -216,7 +215,7 @@ class MicrogridModel(Model):
                 consumption_profile=self._make_consumption_profile(
                     num_prosumers + j, consumption_type
                 ),
-                strategy=strategy,
+                strategy=self._make_strategy(trading_type),
                 consumption_type=consumption_type,
                 trading_type=trading_type,
             )
@@ -331,6 +330,17 @@ class MicrogridModel(Model):
             extra_peak_kw=behavior.extra_peak_kw,
             extra_peak_hour=behavior.extra_peak_hour,
             extra_peak_sigma_hours=behavior.extra_peak_sigma_hours,
+        )
+
+    def _make_strategy(self, trading_type: str) -> TradingStrategy:
+        """A strategy object of the home's own: types differ in margins and
+        SoC pricing. "standard" keeps today's parameters."""
+        behavior = self.config.behavior.trading_types[trading_type]
+        return TradingStrategy(
+            tariff=self.config.tariff,
+            sell_margin=behavior.sell_margin,
+            buy_margin=behavior.buy_margin,
+            soc_pricing=behavior.soc_pricing,
         )
 
     @staticmethod

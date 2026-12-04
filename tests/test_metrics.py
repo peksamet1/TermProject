@@ -5,7 +5,7 @@ import math
 import pandas as pd
 import pytest
 
-from microgrid.config import SimulationConfig
+from microgrid.config import BehaviorConfig, SimulationConfig
 from microgrid.metrics import (
     COMM_KPIS,
     STAGES,
@@ -142,3 +142,16 @@ def test_stage_timer_times_every_stage_without_changing_results():
         assert sum(timer.stage_ms[s][i] for s in STAGES) <= step
     summary = timer.summary()
     assert summary["step_p50_ms"] > 0 and summary["physics_p95_ms"] > 0
+
+
+@pytest.mark.parametrize("backend", ["logging", "cda"])
+def test_costs_and_balance_hold_with_trading_types(backend):
+    behavior = BehaviorConfig(trading_share=0.5, consumption_share=0.5)
+    config = SimulationConfig(market_backend=backend, num_days=1, behavior=behavior)
+    with MicrogridModel(config=config) as model:
+        model.run()
+        kpis = run_kpis(model)
+        cash = sum(a.cash_tl for a in model.agents)
+    assert kpis["balance_error_kwh"] < 1e-9
+    assert kpis["violations"] == 0
+    assert kpis["community_cost_tl"] == pytest.approx(-cash, abs=1e-9)

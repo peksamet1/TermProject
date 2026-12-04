@@ -7,10 +7,13 @@ from microgrid.comm.protocol import (
     encode_message,
     make_trade_message,
 )
-from microgrid.config import TariffConfig
+from microgrid.agents.household import ConsumerAgent, ProsumerAgent
+from microgrid.config import BehaviorConfig, SimulationConfig, TariffConfig
 from microgrid.market.base import Order, OrderSide
 from microgrid.market.cda import CDAMarket
 from microgrid.model import MicrogridModel
+
+from .conftest import ConstantProfile
 
 
 def _order(agent_id, side, qty, price, step=0):
@@ -100,3 +103,77 @@ def test_model_cda_produces_local_trades_and_lower_grid_than_baseline():
     log_df = log.datacollector.get_model_vars_dataframe()
     assert cda_df["LocalTradedKwh"].sum() > 0
     assert cda_df["GridImport"].sum() < log_df["GridImport"].sum()
+
+
+# --- Price behavior types make the price binding ---------------------------
+
+
+def _pair_step(seller_type: str, buyer_type: str):
+    """One step: a battery-less prosumer selling 1 kWh and a consumer buying
+    1 kWh, each with the strategy of its trading type."""
+    model = MicrogridModel(num_prosumers=0, num_consumers=0, seed=0)
+    seller = ProsumerAgent(
+        model,
+        solar_profile=ConstantProfile(1.0),
+        consumption_profile=ConstantProfile(0.0),
+        strategy=model._make_strategy(seller_type),
+    )
+    buyer = ConsumerAgent(
+        model,
+        consumption_profile=ConstantProfile(1.0),
+        strategy=model._make_strategy(buyer_type),
+    )
+    model.step()
+    return model, seller, buyer
+
+
+def test_standard_pair_trades_locally():
+    model, seller, buyer = _pair_step("standard", "standard")
+    assert model.local_traded_kwh == pytest.approx(1.0)
+    assert model.grid_import_kwh == model.grid_export_kwh == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    "seller_type, buyer_type",
+    [("opportunist", "standard"), ("standard", "bargain_buyer")],
+)
+def test_ask_above_bid_does_not_match_and_goes_to_grid(seller_type, buyer_type):
+    """Opportunist asks 3.27 > standard bid 2.925; standard ask 1.775 >
+    bargain bid 1.43. Neither pair trades: both sides settle with the grid."""
+    model, seller, buyer = _pair_step(seller_type, buyer_type)
+    assert model.market.trades == []
+    assert model.local_traded_kwh == pytest.approx(0.0)
+    assert model.grid_export_kwh == pytest.approx(1.0)
+    assert model.grid_import_kwh == pytest.approx(1.0)
+    tariff = model.config.tariff
+    assert seller.cash_tl == pytest.approx(tariff.feed_in_tl_per_kwh)
+    assert buyer.cash_tl == pytest.approx(-tariff.retail_tl_per_kwh)
+
+
+def _step_volumes(model):
+    orders = model.market.orders_at(model.current_step - 1)
+    buy = sum(o.quantity_kwh for o in orders if o.side is OrderSide.BUY)
+    sell = sum(o.quantity_kwh for o in orders if o.side is OrderSide.SELL)
+    return buy, sell
+
+
+def test_price_decides_only_with_price_types():
+    """Without types every bid is above every ask, so each step trades
+    min(BUY, SELL). With wide-margin types some steps trade less."""
+
+    def run(**behavior):
+        config = SimulationConfig(num_days=1, seed=42, behavior=BehaviorConfig(**behavior))
+        model = MicrogridModel(config=config)
+        gaps = []
+        for _ in range(config.steps_per_day):
+            model.step()
+            buy, sell = _step_volumes(model)
+            gaps.append(min(buy, sell) - model.local_traded_kwh)
+        return gaps
+
+    assert max(run()) == pytest.approx(0.0, abs=1e-9)
+    typed = run(
+        trading_share=1.0, trading_weights={"opportunist": 1.0, "bargain_buyer": 1.0}
+    )
+    assert max(typed) > 0.01
+    assert min(typed) >= -1e-9

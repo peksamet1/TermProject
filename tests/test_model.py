@@ -36,17 +36,19 @@ def test_agent_counts_and_types(config):
     assert len(model.agents_by_type[ConsumerAgent]) == config.num_consumers
 
 
-@pytest.mark.parametrize("consumption_share", [0.0, 1.0])
-def test_energy_conservation_each_step(config, consumption_share):
+@pytest.mark.parametrize("consumption_share, trading_share", [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
+def test_energy_conservation_each_step(config, consumption_share, trading_share):
     """Submitted order net equals grid export - import (local trades cancel).
 
     Residuals below TradingStrategy.min_order never enter the book, so the
     agent-level residual sum may differ from the market net by at most dust.
-    Must hold with every home on a consumption type too.
+    Must hold with every home on a behavior type too.
     """
     from microgrid.market.base import OrderSide
 
-    config.behavior = BehaviorConfig(consumption_share=consumption_share)
+    config.behavior = BehaviorConfig(
+        consumption_share=consumption_share, trading_share=trading_share
+    )
     model = MicrogridModel(config=config)
     for _ in range(config.steps_per_day):
         model.step()

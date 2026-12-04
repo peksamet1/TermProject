@@ -3,7 +3,8 @@ import math
 import numpy as np
 import pytest
 
-from microgrid.profiles.consumption import ConsumptionProfile
+from microgrid.config import CONSUMPTION_TYPES, BehaviorConfig
+from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
 from microgrid.profiles.solar import SolarProfile
 
 STEP_HOURS = 0.25
@@ -153,9 +154,6 @@ def test_invalid_params_rejected(rng):
 
 
 # --- Consumption behavior types -------------------------------------------
-
-from microgrid.config import CONSUMPTION_TYPES, BehaviorConfig
-from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW
 
 
 def typed_consumption(rng, name: str, **overrides) -> ConsumptionProfile:

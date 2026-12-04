@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from microgrid.agents.battery import Battery
+from microgrid.agents.strategy import TradingStrategy
 from microgrid.agents.household import (
     ConsumerAgent,
     HouseholdAgent,
@@ -22,6 +23,7 @@ from microgrid.config import (
     STANDARD,
     BehaviorConfig,
     SimulationConfig,
+    TariffConfig,
 )
 from microgrid.comm.protocol import make_status_message
 from microgrid.market.base import LoggingMarket, OrderSide
@@ -509,3 +511,78 @@ def test_model_records_the_assigned_types():
         assert row["ConsumptionType"] == agent.consumption_type == STANDARD
         if isinstance(agent, ConsumerAgent):
             assert agent.trading_type in ("eager_buyer", "bargain_buyer")
+
+
+# --- Price behavior types ------------------------------------------------------
+
+BAND = 3.50 - 1.20
+SOC_WINDOW = dict(soc_min=0.10, soc_max=0.95)
+
+
+def type_strategy(name: str) -> TradingStrategy:
+    """The strategy MicrogridModel builds for one trading type."""
+    model = MicrogridModel(num_prosumers=0, num_consumers=0, seed=0)
+    return model._make_strategy(name)
+
+
+@pytest.mark.parametrize(
+    "name, residual, price",
+    [
+        ("opportunist", 1.0, 1.20 + 0.9 * BAND),  # 3.27
+        ("cheap_seller", 1.0, 1.20 + 0.05 * BAND),  # ~1.32
+        ("eager_buyer", -1.0, 3.50),
+        ("bargain_buyer", -1.0, 3.50 - 0.9 * BAND),  # 1.43
+    ],
+)
+@pytest.mark.parametrize("soc", [0.10, 0.525, 0.95])  # fullness 0, 0.5, 1
+def test_price_types_quote_the_table_price_at_any_soc(name, residual, price, soc):
+    order = type_strategy(name).make_order(
+        agent_id=1, residual_kwh=residual, step=0, soc=soc, **SOC_WINDOW
+    )
+    assert order.price_tl_per_kwh == pytest.approx(price)
+    assert 1.20 <= order.price_tl_per_kwh <= 3.50
+
+
+def test_soc_pricing_off_ignores_the_battery_but_keeps_the_share():
+    fixed = TradingStrategy(tariff=TariffConfig(), soc_pricing=False)
+    for soc in (0.10, 0.525, 0.95):
+        ask = fixed.make_order(agent_id=1, residual_kwh=1.0, step=0, soc=soc, **SOC_WINDOW)
+        bid = fixed.make_order(agent_id=1, residual_kwh=-1.0, step=0, soc=soc, **SOC_WINDOW)
+        assert ask.price_tl_per_kwh == pytest.approx(1.20 + 0.25 * BAND)
+        assert bid.price_tl_per_kwh == pytest.approx(3.50 - 0.25 * BAND)
+    # Only the price changes: the battery share follows SoC as before.
+    standard = TradingStrategy(tariff=TariffConfig())
+    for fullness in (0.0, 0.5, 1.0):
+        assert fixed.battery_target(2.0, fullness) == standard.battery_target(2.0, fullness)
+
+
+def test_price_type_prosumer_stores_like_a_standard_one():
+    model = empty_model()
+    homes = [
+        make_prosumer(
+            model, type_strategy(name), generation_kwh=1.0, consumption_kwh=0.0,
+            battery=make_battery(initial_soc=0.5),
+        )
+        for name in (STANDARD, "opportunist")
+    ]
+    for home in homes:
+        home.step()
+    assert homes[0].battery_flow_kwh == pytest.approx(homes[1].battery_flow_kwh)
+    assert homes[0].residual_kwh == pytest.approx(homes[1].residual_kwh)
+
+
+def test_each_home_gets_its_own_strategy():
+    config = SimulationConfig(behavior=BehaviorConfig(trading_share=0.5))
+    model = MicrogridModel(config=config, seed=2)
+    strategies = [a.strategy for a in model.agents]
+    assert len({id(s) for s in strategies}) == len(strategies)
+    for agent in model.agents:
+        behavior = config.behavior.trading_types[agent.trading_type]
+        assert agent.strategy.sell_margin == behavior.sell_margin
+        assert agent.strategy.buy_margin == behavior.buy_margin
+        assert agent.strategy.soc_pricing == behavior.soc_pricing
+    standard = next(a for a in model.agents if a.trading_type == STANDARD).strategy
+    default = TradingStrategy(tariff=config.tariff)
+    assert (standard.sell_margin, standard.buy_margin, standard.soc_pricing) == (
+        default.sell_margin, default.buy_margin, default.soc_pricing,
+    )
