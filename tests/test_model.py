@@ -11,7 +11,13 @@ import warnings
 import pytest
 
 from microgrid.agents.household import ConsumerAgent, ProsumerAgent
-from microgrid.config import STANDARD, BehaviorConfig, SimulationConfig, TradingBehavior
+from microgrid.config import (
+    CONSUMPTION_TYPES,
+    STANDARD,
+    BehaviorConfig,
+    SimulationConfig,
+    TradingBehavior,
+)
 from microgrid.model import MicrogridModel, assign_behaviors
 
 from .conftest import market_grid_net
@@ -30,14 +36,17 @@ def test_agent_counts_and_types(config):
     assert len(model.agents_by_type[ConsumerAgent]) == config.num_consumers
 
 
-def test_energy_conservation_each_step(config):
+@pytest.mark.parametrize("consumption_share", [0.0, 1.0])
+def test_energy_conservation_each_step(config, consumption_share):
     """Submitted order net equals grid export - import (local trades cancel).
 
     Residuals below TradingStrategy.min_order never enter the book, so the
     agent-level residual sum may differ from the market net by at most dust.
+    Must hold with every home on a consumption type too.
     """
     from microgrid.market.base import OrderSide
 
+    config.behavior = BehaviorConfig(consumption_share=consumption_share)
     model = MicrogridModel(config=config)
     for _ in range(config.steps_per_day):
         model.step()
@@ -338,3 +347,41 @@ def test_behavior_off_assigns_without_warnings():
         warnings.simplefilter("error")
         result = assign_behaviors(BehaviorConfig(), homes, seed=None)
     assert result == [(STANDARD, STANDARD)] * 10
+
+
+@pytest.mark.parametrize("name", [t for t in CONSUMPTION_TYPES if t != STANDARD])
+def test_consumption_type_sets_the_profile_parameters(name):
+    from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW
+
+    config = SimulationConfig(
+        behavior=BehaviorConfig(consumption_share=1.0, consumption_weights={name: 1.0})
+    )
+    model = MicrogridModel(config=config)
+    behavior = config.behavior.consumption_types[name]
+    for agent in model.agents:
+        profile = agent.consumption_profile
+        assert agent.consumption_type == name
+        assert 0.7 * behavior.scale <= profile.scale <= 1.3 * behavior.scale
+        assert profile.morning_peak_kw == MORNING_PEAK_KW * behavior.morning_peak_factor
+        assert profile.evening_peak_kw == EVENING_PEAK_KW * behavior.evening_peak_factor
+        assert profile.window_start_hour == behavior.window_start_hour
+        assert profile.window_end_hour == behavior.window_end_hour
+        assert profile.window_factor == behavior.window_factor
+        assert profile.extra_peak_kw == behavior.extra_peak_kw
+        assert profile.extra_peak_hour == behavior.extra_peak_hour
+        assert profile.extra_peak_sigma_hours == behavior.extra_peak_sigma_hours
+
+
+def test_consumption_types_keep_the_per_home_scale_draw():
+    """A typed home draws the same 0.7-1.3 scale as in a run without types;
+    only the type factor multiplies it (low_usage: x0.6)."""
+    off = MicrogridModel(config=_golden_config("cda"))
+    on = MicrogridModel(
+        config=_golden_config(
+            "cda", consumption_share=1.0, consumption_weights={"low_usage": 1.0}
+        )
+    )
+    for a, b in zip(
+        sorted(off.agents, key=lambda x: x.unique_id), sorted(on.agents, key=lambda x: x.unique_id)
+    ):
+        assert b.consumption_profile.scale == a.consumption_profile.scale * 0.6

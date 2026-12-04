@@ -35,7 +35,7 @@ from microgrid.market.base import LoggingMarket, MarketInterface, OrderSide
 from microgrid.market.cda import CDAMarket
 from microgrid.physics import PhysicalSimulator, SyncError
 from microgrid.profiles.base import EnergyProfile
-from microgrid.profiles.consumption import ConsumptionProfile
+from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
 from microgrid.profiles.solar import SolarProfile
 from microgrid.profiles.timeseries import ProfileTable
 
@@ -203,7 +203,7 @@ class MicrogridModel(Model):
             ProsumerAgent(
                 self,
                 solar_profile=self._make_solar_profile(i),
-                consumption_profile=self._make_consumption_profile(i),
+                consumption_profile=self._make_consumption_profile(i, consumption_type),
                 strategy=strategy,
                 battery=Battery.from_config(self.config.battery, step_hours),
                 consumption_type=consumption_type,
@@ -213,7 +213,9 @@ class MicrogridModel(Model):
             consumption_type, trading_type = behaviors[num_prosumers + j]
             ConsumerAgent(
                 self,
-                consumption_profile=self._make_consumption_profile(num_prosumers + j),
+                consumption_profile=self._make_consumption_profile(
+                    num_prosumers + j, consumption_type
+                ),
                 strategy=strategy,
                 consumption_type=consumption_type,
                 trading_type=trading_type,
@@ -308,14 +310,27 @@ class MicrogridModel(Model):
             start_day_of_year=self.config.start_day_of_year,
         )
 
-    def _make_consumption_profile(self, index: int) -> EnergyProfile:
+    def _make_consumption_profile(
+        self, index: int, consumption_type: str = STANDARD
+    ) -> EnergyProfile:
         if self._profile_table is not None:
             return self._profile_table.consumption_profile(index)
+        behavior = self.config.behavior.consumption_types[consumption_type]
         return ConsumptionProfile(
             step_hours=self.config.step_hours,
             steps_per_day=self.config.steps_per_day,
             rng=self.rng,
-            scale=float(self.rng.uniform(0.7, 1.3)),
+            # One draw per home whatever its type, so the shared rng order
+            # holds; the type scale multiplies it.
+            scale=float(self.rng.uniform(0.7, 1.3)) * behavior.scale,
+            morning_peak_kw=MORNING_PEAK_KW * behavior.morning_peak_factor,
+            evening_peak_kw=EVENING_PEAK_KW * behavior.evening_peak_factor,
+            window_start_hour=behavior.window_start_hour,
+            window_end_hour=behavior.window_end_hour,
+            window_factor=behavior.window_factor,
+            extra_peak_kw=behavior.extra_peak_kw,
+            extra_peak_hour=behavior.extra_peak_hour,
+            extra_peak_sigma_hours=behavior.extra_peak_sigma_hours,
         )
 
     @staticmethod
