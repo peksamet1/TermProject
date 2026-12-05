@@ -245,3 +245,109 @@ def test_main_one_seed_runs_the_behavior_sweeps(tmp_path):
     assert cda[f"bill_saving_trading_{STANDARD}_tl_mean"] > 0
     text = (tmp_path / "evidence.md").read_text(encoding="utf-8")
     assert "Eşleşme oranı" in text and "koşulmadı" not in text
+
+
+# --- Profile validation (experiments/validate.py) --------------------------
+# Small made-up PVGIS and OPSD files with known answers; the real files are
+# downloaded separately (data/README.md) and are not needed here.
+
+import json  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+from experiments import validate  # noqa: E402
+from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY  # noqa: E402
+
+
+def _fake_pvgis(path: Path) -> Path:
+    """500 W from 09:00 to 14:59 Istanbul time (UTC+3) every day of 2019."""
+    hours = pd.date_range("2019-01-01", "2019-12-31 23:00", freq="h")
+    rows = [{"time": t.strftime("%Y%m%d:%H10"), "P": 500.0 if 9 <= (t.hour + 3) % 24 <= 14 else 0.0}
+            for t in hours]
+    path.write_text(json.dumps({"outputs": {"hourly": rows}}))
+    return path
+
+
+def _fake_opsd(path: Path) -> Path:
+    """Three complete winter days (no clock change) plus one reading before.
+
+    Per 15 minutes: residential2 imports 0.1 kWh, except a meter reset on the
+    third day; residential3 imports 0.05, makes 0.2 and exports 0.15 (uses
+    0.1); the other homes import 0.1. residential1 must be left out.
+    """
+    times = pd.date_range("2016-01-09 22:45", periods=1 + 3 * 96, freq="15min", tz="UTC")
+    n = np.arange(len(times), dtype=float)
+    columns = {"utc_timestamp": times.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    for home in ("residential1", "residential4", "residential5", "residential6"):
+        columns[f"DE_KN_{home}_grid_import"] = 0.1 * n
+        columns[f"DE_KN_{home}_pv"] = 0 * n
+        columns[f"DE_KN_{home}_grid_export"] = 0 * n
+    columns["DE_KN_residential4_heat_pump"] = 0 * n
+    columns["DE_KN_residential4_ev"] = 0 * n
+    reset = 0.1 * n
+    reset[1 + 2 * 96 + 10:] -= 5.0  # third local day
+    columns["DE_KN_residential2_grid_import"] = reset
+    columns["DE_KN_residential3_grid_import"] = 0.05 * n
+    columns["DE_KN_residential3_pv"] = 0.2 * n
+    columns["DE_KN_residential3_grid_export"] = 0.15 * n
+    pd.DataFrame(columns).to_csv(path, index=False)
+    return path
+
+
+def test_pvgis_months_are_read_in_istanbul_time(tmp_path):
+    months = validate._per_month(validate.real_pv(_fake_pvgis(tmp_path / "pv.json")), 1.0)
+    assert months["daily_kwh"].to_numpy() == pytest.approx([3.0] * 12)  # 6 h x 0.5 kW
+    assert months["lit_hours"].to_numpy() == pytest.approx([6.0] * 12)
+    assert months["mean_hour"].to_numpy() == pytest.approx([11.5] * 12)  # hours 9..14
+
+
+def test_synthetic_pv_lands_just_under_the_table_it_targets():
+    """The cloud factor is normal(0.9, 0.15) clipped to [0.2, 1]; the clip at
+    1 pulls its mean under 0.9, so every month ends a little below the table."""
+    months = validate._per_month(validate.synthetic_pv(seeds=(42,)), validate.STEP_HOURS)
+    ratio = months["daily_kwh"].to_numpy() / np.array(ISTANBUL_KWH_PER_KWP_DAY)
+    assert ((ratio > 0.95) & (ratio < 1.0)).all()
+
+
+def test_opsd_consumption_from_cumulative_meters(tmp_path):
+    homes = {name: validate.OPSD_HOMES[name] for name in ("residential2", "residential3")}
+    load, counts = validate.read_opsd(_fake_opsd(tmp_path / "opsd.csv"), homes)
+    assert list(load.columns) == ["residential2", "residential3"]
+    home2 = load["residential2"].dropna()
+    daily = home2.groupby(home2.index.date).sum()
+    assert daily.to_numpy() == pytest.approx([9.6, 9.6])  # the reset day is dropped
+    assert counts["residential2"] == {"days": 2, "dropped_days": 1, "exported_pv": pytest.approx(float("nan"), nan_ok=True)}
+    assert load["residential3"].dropna().to_numpy() == pytest.approx(0.1)  # import + PV - export
+    assert counts["residential3"]["days"] == 3
+    assert counts["residential3"]["exported_pv"] == pytest.approx(0.75)
+    shares = validate.hourly_shares(load["residential3"])
+    assert shares.to_numpy() == pytest.approx(1 / 24)
+
+
+def test_synthetic_day_is_the_standard_home():
+    day = validate.synthetic_load_day()
+    assert len(day) == 24
+    assert day.sum() == pytest.approx(6.55, abs=0.01)  # README: ~6.6 kWh/day
+    assert int(day.iloc[4:12].idxmax()) == 7 and int(day.iloc[15:24].idxmax()) == 20
+
+
+def test_validate_main_writes_the_bundle(tmp_path):
+    out = tmp_path / "out"
+    code = validate.main([
+        "--pvgis", str(_fake_pvgis(tmp_path / "pv.json")),
+        "--opsd", str(_fake_opsd(tmp_path / "opsd.csv")),
+        "--seeds", "42", "--out", str(out),
+    ])
+    assert code == 0
+    for name in ("pv_monthly.csv", "load_shape.csv", "load_homes.csv", "pv.png", "load.png", "summary.md"):
+        assert (out / name).is_file(), name
+    monthly = pd.read_csv(out / "pv_monthly.csv")
+    assert monthly["pvgis_kwh_per_kwp_day"].to_numpy() == pytest.approx([3.0] * 12)
+    homes = pd.read_csv(out / "load_homes.csv")["home"].tolist()
+    assert "residential1" not in homes and "residential2" in homes
+
+
+def test_validate_main_says_where_the_data_comes_from(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        validate.main(["--pvgis", str(tmp_path / "missing.json"), "--out", str(tmp_path)])
+    assert "data/README.md" in capsys.readouterr().err

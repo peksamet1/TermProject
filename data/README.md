@@ -54,8 +54,26 @@ ortalama hane ~2.400 kWh/yıl olacak şekilde tek katsayıyla ölçek, tarihler
 hanenin kWp'si (5 kW ±%20). Script sonunda günlük ortalama tüketim ve PV'yi
 yazar; tüketim ~6.6 kWh/gün çıkmalı.
 
-## Doğrulama (isteğe bağlı): OPSD Household Data
+## Doğrulama: PVGIS ve OPSD Household Data
 
-https://data.open-power-system-data.org/household_data/ — Almanya'dan 15 dakikalık
-gerçek hane verisi (`household_data_15min_singleindex.csv`, CC BY 4.0). Ana
-hatta kullanılmaz; sonuçların gerçekçi olduğunu karşılaştırmak için.
+`python -m experiments.validate` sentetik profilleri gerçek veriyle karşılaştırır
+(`results/validation/`). İki dosya ister; ikisi de `data/raw/` altında, git dışı.
+
+- **PVGIS:** `python scripts/fetch_pvgis.py` (yukarıdaki 2. bölüm) →
+  `data/raw/pvgis/istanbul_2019.json`.
+- **OPSD Household Data** (Konstanz, Almanya; 15 dakika; CC BY 4.0), 2020-04-15 sürümü:
+  https://data.open-power-system-data.org/household_data/2020-04-15/household_data_15min_singleindex.csv
+  → `data/raw/opsd/household_data_15min_singleindex.csv`. Ana hatta (`run.py`,
+  `analyze.py`) kullanılmaz; yalnızca karşılaştırma içindir.
+
+6 Aralık 2026'da indirilen dosyaların SHA-256'sı (aynı dosya olduğunu doğrulamak için
+`shasum -a 256 <dosya>`):
+
+| Dosya | Boyut (bayt) | SHA-256 |
+|---|---|---|
+| `pvgis/istanbul_2019.json` | 825 182 | `0605439734165fd8d62803570689baab21c60bc135f5e0e626cabea78aec99e4` |
+| `opsd/household_data_15min_singleindex.csv` | 60 485 116 | `eca7dee5ac6e53373cd0209bc05ba3383cd860bfa5d5e995f74fa78db8857c58` |
+
+OPSD'de 6 konut var. residential1'de PV var ama şebekeye verme sayacı yok, tam
+tüketimi çıkarılamaz; karşılaştırmaya girmez. PV'li konutların tüketimi
+alım + PV − verme diye türetilir.

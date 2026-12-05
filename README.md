@@ -42,6 +42,7 @@ pytest -m slow         # 30/50 düğüm/ajan koşuları (~1-2 dk)
 python -m experiments.comm_scale   # iletişim ölçek deneyi -> results/comm_scale.*
 python -m experiments.perf_scale   # tüm simülasyon, 10/30/50 ajan -> results/perf_scale.*
 python -m experiments.analyze      # Faz 6: seed, mevsim, duyarlılık -> results/analysis/
+python -m experiments.validate     # profiller gerçek veriye karşı -> results/validation/ (veri: data/README.md)
 ```
 
 Kurulumsuz tarayıcı simülatörü: `web/index.html`'i açın (ayrıntılar
