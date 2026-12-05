@@ -860,19 +860,56 @@ function simulate(sc, backend, profileMap, trace) {
     imp += fbI; exp += fbE;
     maxBalErr = Math.max(maxBalErr, Math.abs(gen - cons - applied - dust - (exp - imp)));
     const socs = live.filter((a) => a.battery).map((a) => a.battery.soc);
-    steps[t] = { t, gen, cons, imp, exp, local, n: trades.length, avgP: local > 0 ? pv / local : null, soc: socs.length ? socs.reduce((x, y) => x + y, 0) / socs.length : null, orders, trades, ag, fbI, fbE, fade, viol };
+    steps[t] = { t, gen, cons, imp, exp, local, n: trades.length, avgP: local > 0 ? pv / local : null, soc: socs.length ? socs.reduce((x, y) => x + y, 0) / socs.length : null, orders, trades, ag, fbI, fbE, fade, viol, compat: compatibleKwh(orders) };
   }
   return { T, spd, h, agents: agents.map((a) => ({ idx: a.idx, id: a.id, name: a.name, type: a.type, joinDay: a.joinDay, hasBatt: !!a.battery, cash: a.cash, fromCsv: a.fromCsv, cap: a.battery ? a.battery.capacity : 0, nominal: a.battery ? a.battery.nominal : 0, consumptionType: a.consumptionType, tradingType: a.tradingType })), steps, maxBalErr, fadeLossTotal, violTotal, warnings: behaviors.warnings };
 }
+/* Port of metrics.compatible_kwh: the most any pairing of the step's orders
+   could match, a bid meeting every ask priced at or below it. Asks from the
+   highest price down; the bids able to pay the current ask only grow, so
+   filling each ask from that pool gives the maximum. */
+function compatibleKwh(orders) {
+  const desc = (side) => orders.filter((o) => o.side === side).map((o) => [o.p, o.q]).sort((x, y) => y[0] - x[0] || y[1] - x[1]);
+  const bids = desc("buy"), asks = desc("sell");
+  let total = 0, pool = 0, i = 0;
+  for (const [price, qty] of asks) {
+    while (i < bids.length && bids[i][0] >= price) pool += bids[i++][1];
+    const filled = Math.min(qty, pool); total += filled; pool -= filled;
+  }
+  return total;
+}
+
+/* Bill per type, as metrics.bills_by_type: mean final bill (-cash) of the
+   homes of each type. Only types some home has appear. */
+function billsByType(agents) {
+  const out = { consumption: {}, trading: {} };
+  for (const [axis, key] of [["consumption", "consumptionType"], ["trading", "tradingType"]]) {
+    const sum = {}, count = {};
+    for (const a of agents) { sum[a[key]] = (sum[a[key]] || 0) - a.cash; count[a[key]] = (count[a[key]] || 0) + 1; }
+    for (const name in sum) out[axis][name] = sum[name] / count[name];
+  }
+  return out;
+}
+
+/* KPIs of a run, with the definitions of metrics.run_kpis (Architecture 8).
+   matchRate = local / compatible kWh over the run; minStepMatchRate is the
+   lowest per-step ratio among steps with compatible volume (criterion 3:
+   above 0.5 in every step). Both NaN without compatible volume. */
 function kpis(run) {
   let gen = 0, cons = 0, imp = 0, exp = 0, local = 0, n = 0, buy = 0, sell = 0, pv = 0;
+  let compatible = 0, minStep = Infinity, violations = 0, fbImp = 0, fbExp = 0, fadeLoss = 0;
   for (const s of run.steps) {
     gen += s.gen; cons += s.cons; imp += s.imp; exp += s.exp; local += s.local; n += s.n;
     for (const o of s.orders) { if (o.side === "buy") buy += o.q; else sell += o.q; }
     for (const tr of s.trades) pv += tr.p * tr.q;
+    compatible += s.compat;
+    if (s.compat > 0) minStep = Math.min(minStep, s.local / s.compat);
+    violations += s.viol; fbImp += s.fbI; fbExp += s.fbE; fadeLoss += s.fade;
   }
   const cost = -run.agents.reduce((x, a) => x + a.cash, 0);
-  return { gen, cons, imp, exp, local, n, buy, sell, dep: cons > 0 ? imp / cons : NaN, success: buy + sell > 0 ? 2 * local / (buy + sell) : NaN, fill: buy > 0 ? local / buy : NaN, cost, avgP: local > 0 ? pv / local : NaN };
+  return { gen, cons, imp, exp, local, n, buy, sell, dep: cons > 0 ? imp / cons : NaN, success: buy + sell > 0 ? 2 * local / (buy + sell) : NaN, fill: buy > 0 ? local / buy : NaN, cost, avgP: local > 0 ? pv / local : NaN,
+    compatible, matchRate: compatible > 0 ? local / compatible : NaN, minStepMatchRate: compatible > 0 ? minStep : NaN,
+    violations, fbImp, fbExp, fadeLoss, balErr: run.maxBalErr, bills: billsByType(run.agents) };
 }
 
 /* ================= ENGINE END ================= */

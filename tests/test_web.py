@@ -34,7 +34,8 @@ from microgrid.config import (
     BehaviorConfig,
     SimulationConfig,
 )
-from microgrid.market.base import OrderSide
+from microgrid.market.base import Order, OrderSide
+from microgrid.metrics import compatible_kwh, run_kpis
 from microgrid.model import MicrogridModel
 
 NODE = shutil.which("node")
@@ -52,6 +53,7 @@ TOL = 1e-9
 ENGINE_NAMES = (
     "simulate", "assignBehaviors", "CONSUMPTION_TYPES", "TRADING_TYPES",
     "SELLER_TRADING_TYPES", "BATTERY_TRADING_TYPES", "BEHAVIOR_WEIGHTS", "loadSeries",
+    "kpis", "compatibleKwh",
 )
 RUNNER = r"""
 const fs = require("fs");
@@ -68,12 +70,13 @@ process.stdout.write(JSON.stringify(out));
 SIMULATE = """
 const run = engine.simulate(input.scenario, input.backend, null, input.trace);
 return {
+  kpis: engine.kpis(run),
   maxBalErr: run.maxBalErr,
   violTotal: run.violTotal,
   types: run.agents.map((a) => [a.consumptionType, a.tradingType]),
   steps: run.steps.map((st) => ({
     imp: st.imp, exp: st.exp, local: st.local, n: st.n,
-    fbI: st.fbI, fbE: st.fbE, fade: st.fade, viol: st.viol,
+    fbI: st.fbI, fbE: st.fbE, fade: st.fade, viol: st.viol, compat: st.compat,
     orders: st.orders.map((o) => [o.a, o.side, o.q, o.p]),
     trades: st.trades.map((tr) => [tr.b, tr.s, tr.q, tr.p]),
     agents: st.ag.map((r) => [r.cash, r.soc, r.res, r.flow, r.applied]),
@@ -125,9 +128,9 @@ def _scenario(config: SimulationConfig, agents: list) -> dict:
     }
 
 
-def _python_run(config: SimulationConfig) -> tuple[dict, dict, list[dict]]:
-    """Run the model and record (scenario, trace, steps). Reads attributes
-    only; the model is not changed."""
+def _python_run(config: SimulationConfig) -> tuple[dict, dict, list[dict], dict]:
+    """Run the model and record (scenario, trace, steps, run_kpis). Reads
+    attributes only; the model is not changed."""
     with MicrogridModel(config=config) as model:
         agents = sorted(model.agents, key=lambda a: a.unique_id)
         index = {agent.unique_id: i for i, agent in enumerate(agents)}
@@ -154,6 +157,7 @@ def _python_run(config: SimulationConfig) -> tuple[dict, dict, list[dict]]:
                 "fbE": model.fallback_export_kwh,
                 "fade": model.battery_fade_loss_kwh,
                 "viol": model.constraint_violations,
+                "compat": model.compatible_kwh,
                 "orders": [
                     [index[o.agent_id], "buy" if o.side is OrderSide.BUY else "sell",
                      o.quantity_kwh, o.price_tl_per_kwh]
@@ -169,7 +173,7 @@ def _python_run(config: SimulationConfig) -> tuple[dict, dict, list[dict]]:
                     for a in agents
                 ],
             })
-        return _scenario(config, agents), trace, steps
+        return _scenario(config, agents), trace, steps, run_kpis(model)
 
 
 def _engine(body: str, tmp_path: Path, **inputs) -> dict:
@@ -207,12 +211,47 @@ def _assert_same(python, web, where: str = "") -> None:
 
 
 def _assert_replays(config: SimulationConfig, tmp_path: Path) -> list[dict]:
-    scenario, trace, steps = _python_run(config)
+    scenario, trace, steps, kpis = _python_run(config)
     web = _web_run(scenario, config.market_backend, trace, tmp_path)
     assert web["types"] == trace["types"]
     for t, (python, page) in enumerate(zip(steps, web["steps"], strict=True)):
         _assert_same(python, page, f"step {t}")
+    _assert_same_kpis(kpis, web["kpis"])
     return steps
+
+
+# run_kpis name -> the page's kpis() field.
+KPI_FIELDS = {
+    "generation_kwh": "gen", "consumption_kwh": "cons",
+    "grid_import_kwh": "imp", "grid_export_kwh": "exp",
+    "local_traded_kwh": "local", "trades": "n",
+    "buy_volume_kwh": "buy", "sell_volume_kwh": "sell",
+    "grid_dependence": "dep", "trade_success_rate": "success",
+    "demand_fill_rate": "fill", "community_cost_tl": "cost",
+    "violations": "violations", "fallback_import_kwh": "fbImp",
+    "fallback_export_kwh": "fbExp", "fade_loss_kwh": "fadeLoss",
+    "balance_error_kwh": "balErr", "match_rate": "matchRate",
+    "min_step_match_rate": "minStepMatchRate",
+}
+
+
+def _assert_same_kpis(python: dict, page: dict) -> None:
+    """Every run_kpis value the page has (the comm KPIs are cda_zmq's only).
+    A Python nan is a null on the page (JSON has no NaN)."""
+    for name, field in KPI_FIELDS.items():
+        value = python[name]
+        if isinstance(value, float) and math.isnan(value):
+            assert page[field] is None, f"{name}: Python nan, page {page[field]!r}"
+        else:
+            _assert_same(value, page[field], name)
+    for axis, types in (("consumption", CONSUMPTION_TYPES), ("trading", TRADING_TYPES)):
+        for name in types:
+            value = python[f"bill_{axis}_{name}_tl"]
+            shown = page["bills"][axis].get(name)
+            if math.isnan(value):
+                assert shown is None, f"bill {axis} {name}: no such home in Python, page {shown!r}"
+            else:
+                _assert_same(value, shown, f"bill {axis} {name}")
 
 
 @pytest.mark.parametrize(
@@ -243,7 +282,7 @@ def test_page_engine_replays_the_battery_fallback(tmp_path):
 def test_page_engine_runs_on_its_own_generators(tmp_path):
     """Without a trace (what the page does in the browser) the books still
     close and no battery leaves its window."""
-    scenario, _, _ = _python_run(SimulationConfig(num_days=1))
+    scenario, *_ = _python_run(SimulationConfig(num_days=1))
     for backend in ("cda", "logging"):
         run = _web_run(scenario, backend, None, tmp_path)
         assert len(run["steps"]) == 96
@@ -417,13 +456,17 @@ def _typed(backend: str = "cda", seed: int = 42, **behavior) -> SimulationConfig
 
 
 @pytest.mark.parametrize(
-    ("backend", "seed"), [("cda", 42), ("cda", 43), ("logging", 42)],
+    ("backend", "seed"), [("cda", 42), ("cda", 43), ("cda", 44), ("logging", 42)],
 )
 def test_page_engine_replays_a_run_with_behavior_types(backend, seed, tmp_path):
     config = _typed(backend, seed, consumption_share=0.5, trading_share=0.5)
-    scenario, trace, _ = _python_run(config)
+    scenario, trace, *_ = _python_run(config)
     assert {t for _, t in trace["types"]} - {STANDARD}  # types are on
-    _assert_replays(config, tmp_path)
+    steps = _assert_replays(config, tmp_path)
+    if backend == "cda":
+        # The CDA matched less than the books allowed: match rate below 1,
+        # so the rate and its worst step are compared on a real case.
+        assert sum(step["local"] for step in steps) < sum(step["compat"] for step in steps)
 
 
 def test_page_engine_replays_night_sellers(tmp_path):
@@ -469,6 +512,48 @@ def test_page_engine_replays_a_wider_standard_margin(tmp_path):
     config.behavior.trading_types[STANDARD] = dataclasses.replace(
         standard, sell_margin=0.75, buy_margin=0.75
     )
-    scenario, _, _ = _python_run(config)
+    scenario, *_ = _python_run(config)
     assert scenario["config"]["sellMargin"] == 0.75
     _assert_replays(config, tmp_path)
+
+
+# --- Measurements -----------------------------------------------------------
+
+
+def _books() -> list[list[tuple[str, float, float]]]:
+    """(side, kWh, TL/kWh) books: the metrics docstring example, edge cases
+    and random books with tied prices."""
+    import numpy as np
+
+    books = [
+        [("buy", 1, 3.0), ("buy", 1, 1.5), ("sell", 1, 1.0), ("sell", 1, 2.0)],  # 2, not 1
+        [("buy", 2, 1.0), ("sell", 1, 2.0)],  # nothing crosses
+        [("buy", 1, 2.0), ("sell", 1, 2.0)],  # equal prices cross
+        [("sell", 1, 1.5)],
+        [],
+    ]
+    rng = np.random.default_rng(7)
+    for _ in range(40):
+        books.append([
+            (str(rng.choice(["buy", "sell"])), float(rng.uniform(0.01, 2)), float(rng.choice([1.3, 2.0, 2.5, 3.2])))
+            for _ in range(int(rng.integers(1, 12)))
+        ])
+    return books
+
+
+def test_compatible_volume_matches_python(tmp_path):
+    books = _books()
+    page = _engine(
+        "return input.books.map((b) => engine.compatibleKwh(b.map(([side, q, p]) => ({ side, q, p }))));",
+        tmp_path, books=books,
+    )["value"]
+    python = [
+        compatible_kwh([
+            Order(agent_id=i, side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
+                  quantity_kwh=q, price_tl_per_kwh=p, step=0)
+            for i, (side, q, p) in enumerate(book)
+        ])
+        for book in books
+    ]
+    assert python[0] == 2.0  # the docstring example
+    assert page == pytest.approx(python, abs=1e-12)
