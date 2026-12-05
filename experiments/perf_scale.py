@@ -47,7 +47,7 @@ from pathlib import Path
 import zmq
 
 from microgrid.config import BatteryConfig, CommConfig, SimulationConfig, TariffConfig
-from microgrid.metrics import StageTimer, reduction_pct, run_kpis
+from microgrid.metrics import BILL_KPIS, StageTimer, reduction_pct, run_kpis
 from microgrid.model import MARKET_BACKENDS, MicrogridModel
 from microgrid.physics import SyncError
 
@@ -76,6 +76,7 @@ COLUMNS = (
     "grid_dependence", "dependence_reduction_pct", "trade_success_rate", "demand_fill_rate",
     "community_cost_tl", "cost_saving_tl",
     "fallback_import_kwh", "fallback_export_kwh", "fade_loss_kwh",
+    "match_rate", "min_step_match_rate", *BILL_KPIS,
     "status_loss", "order_loss", "timeouts", "late", "protocol_errors",
     "trades_proposed", "trades_confirmed", "trades_nacked", "trades_timed_out",
     "latency_p50_ms", "latency_p95_ms", "rtt_p50_ms", "rtt_p95_ms",

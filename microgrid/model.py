@@ -33,6 +33,7 @@ from microgrid.config import (
 )
 from microgrid.market.base import LoggingMarket, MarketInterface, OrderSide
 from microgrid.market.cda import CDAMarket
+from microgrid.metrics import compatible_kwh
 from microgrid.physics import PhysicalSimulator, SyncError
 from microgrid.profiles.base import EnergyProfile
 from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
@@ -242,6 +243,7 @@ class MicrogridModel(Model):
         self.avg_trade_price = math.nan
         self.buy_orders = 0
         self.sell_orders = 0
+        self.compatible_kwh = 0.0
 
         # The panel reads history while Play steps on another thread.
         # collect() and those copies share this lock so a chart never sees
@@ -261,6 +263,7 @@ class MicrogridModel(Model):
                 "AvgTradePrice": "avg_trade_price",
                 "BuyOrders": "buy_orders",
                 "SellOrders": "sell_orders",
+                "CompatibleKwh": "compatible_kwh",
                 "AvgProsumerSoC": self._avg_prosumer_soc,
                 "BatteryShortfall": "battery_shortfall_kwh",
                 "BatteryFadeLoss": "battery_fade_loss_kwh",
@@ -482,7 +485,12 @@ class MicrogridModel(Model):
         self.grid_export_kwh += self.fallback_export_kwh
 
     def _collect(self) -> None:
-        """Stage 4/4: record this step's data."""
+        """Stage 4/4: record this step's data.
+
+        ``compatible_kwh`` is computed here from the step's orders, not in the
+        market stage: it measures the market and must not change it.
+        """
+        self.compatible_kwh = compatible_kwh(self.market.orders_at(self.current_step))
         with self._history_lock:
             self.datacollector.collect(self)
 
