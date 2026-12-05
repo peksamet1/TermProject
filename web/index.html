@@ -492,9 +492,16 @@ const SVGNS = "http://www.w3.org/2000/svg";
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (v, d = 2) => (v == null || !isFinite(v)) ? "–" : Number(v).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const pct = (v, d = 1) => (v == null || !isFinite(v)) ? "–" : "%" + fmt(v * 100, d);
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600); }
 function svgEl(tag, attrs = {}, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+
+/* ================= ENGINE BEGIN =================
+   Everything up to the end marker is the simulation engine. It touches no DOM, so
+   tests/test_web.py runs it in Node and checks it step by step against a trace
+   of the Python model (microgrid/). The Python code is the reference: when the
+   two differ, this block is changed, never the model. */
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const EPS = 1e-9; // float tolerance of microgrid/physics.py
 
 /* Seeded RNG (mulberry32 + Marsaglia polar normal). */
 function mulberry32(a) { return function () { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -564,10 +571,10 @@ class Battery {
     this.eta = Math.sqrt(b.rte); this.energy = clamp(b.initSoc, b.socMin, b.socMax) * capacity; this.fadeLoss = 0;
   }
   get soc() { return this.energy / this.capacity; }
-  planCharge(offer) { const head = Math.max(0, this.socMax * this.capacity - this.energy); return Math.min(offer, this.maxCh * this.h, head / this.eta); }
-  planDischarge(req) { const avail = Math.max(0, this.energy - this.socMin * this.capacity); return Math.min(req, this.maxDis * this.h, avail * this.eta); }
-  charge(offer) { const i = this.planCharge(offer), s = i * this.eta; this.energy += s; return [i, s]; }
-  discharge(req) { const d = this.planDischarge(req), dr = d / this.eta; this.energy -= dr; return [d, dr]; }
+  planCharge(offer, hours = this.h) { const head = Math.max(0, this.socMax * this.capacity - this.energy); return Math.min(offer, this.maxCh * hours, head / this.eta); }
+  planDischarge(req, hours = this.h) { const avail = Math.max(0, this.energy - this.socMin * this.capacity); return Math.min(req, this.maxDis * hours, avail * this.eta); }
+  charge(offer, hours) { const i = this.planCharge(offer, hours); this.energy += i * this.eta; return i; }
+  discharge(req, hours) { const d = this.planDischarge(req, hours); this.energy -= d / this.eta; return d; }
   fade(throughput) {
     if (!this.fadePerCycle || !throughput) return 0;
     this.capacity -= this.nominal * this.fadePerCycle * (throughput / (2 * this.nominal));
@@ -575,16 +582,43 @@ class Battery {
   }
 }
 
-/* ================= Model (port of model.py + strategy.py + cda.py) ================= */
-function simulate(sc, backend, profileMap) {
+/* SimPy slot (port of microgrid/physics.py): the plan is applied minute by
+   minute. What is left is spread over the minutes left, fade follows every
+   minute, and a minute outside the SoC window or above the power limit counts
+   as a violation. A plan not fully applied is a shortfall (grid fallback). */
+function runSlot(battery, plan, minutes) {
+  const minuteH = 1 / 60;
+  let applied = 0, fadeLoss = 0, violations = 0;
+  for (let m = 0; m < minutes; m++) {
+    const request = Math.max(0, (Math.abs(plan) - Math.abs(applied)) / (minutes - m));
+    const before = battery.energy;
+    let power = 0, limit = 0;
+    if (plan > 0) { const moved = battery.charge(request, minuteH); applied += moved; power = moved / minuteH; limit = battery.maxCh; }
+    else if (plan < 0) { const moved = battery.discharge(request, minuteH); applied -= moved; power = moved / minuteH; limit = battery.maxDis; }
+    fadeLoss += battery.fade(Math.abs(battery.energy - before));
+    const soc = battery.soc;
+    if (soc < battery.socMin - EPS || soc > battery.socMax + EPS || power > limit + EPS) violations++;
+  }
+  const missing = Math.abs(plan) - Math.abs(applied);
+  return { applied, fadeLoss, violations, shortfall: missing > EPS ? missing : 0 };
+}
+
+/* ================= Model (port of model.py + strategy.py + cda.py) =================
+   trace (optional, tests only): { gen[i][t], load[i][t] in kWh, order[t] } takes
+   the profiles and the activation order from a Python run instead of this
+   file's generators. order[t] lists the homes that sent an order, in sending
+   order; the rest follow, since an idle home does not touch the book. */
+function simulate(sc, backend, profileMap, trace) {
   const cfg = sc.config, spd = cfg.stepsPerDay, h = 24 / spd, T = spd * cfg.days;
-  const band = cfg.retail - cfg.feedIn;
+  const band = cfg.retail - cfg.feedIn, minutes = Math.round(h * 60);
   const hs = sc.households.filter((x) => x.active !== false);
   const agents = hs.map((x, i) => {
     const rng = makeRng((hashStr(x.id) ^ Math.imul(cfg.seed + 1, 2654435761)) >>> 0);
     let gen, load, fromCsv = false;
     const prof = profileMap && profileMap.get(x.id);
-    if (prof) {
+    if (trace) {
+      gen = Float64Array.from(trace.gen[i]); load = Float64Array.from(trace.load[i]);
+    } else if (prof) {
       fromCsv = true; gen = new Float64Array(T); load = new Float64Array(T);
       for (let t = 0; t < T; t++) { const k = t % prof.pv.length; gen[t] = x.type === "prosumer" ? prof.pv[k] * h : 0; load[t] = prof.load[k] * h; }
     } else {
@@ -596,12 +630,16 @@ function simulate(sc, backend, profileMap) {
   });
   const orderRng = makeRng(cfg.seed >>> 0);
   const steps = new Array(T);
-  let maxBalErr = 0, fadeLossTotal = 0;
+  let maxBalErr = 0, fadeLossTotal = 0, violTotal = 0;
   for (let t = 0; t < T; t++) {
     const day = Math.floor(t / spd) + 1;
     const live = agents.filter((a) => day >= a.joinDay);
-    orderRng.shuffle(live);
-    const bids = [], asks = [], trades = [], orders = [], ag = new Array(agents.length).fill(null);
+    if (trace) {
+      const pos = new Map(trace.order[t].map((idx, k) => [idx, k]));
+      live.sort((x, y) => (pos.has(x.idx) ? pos.get(x.idx) : Infinity) - (pos.has(y.idx) ? pos.get(y.idx) : Infinity));
+    } else orderRng.shuffle(live);
+    let bids = [], asks = [];
+    const trades = [], orders = [], ag = new Array(agents.length).fill(null);
     let arrival = 0, gen = 0, cons = 0, local = 0, pv = 0;
     for (const a of live) {
       const g = a.gen[t], c = a.load[t];
@@ -624,19 +662,25 @@ function simulate(sc, backend, profileMap) {
         orders.push(o);
         if (backend === "cda") {
           (side === "buy" ? bids : asks).push(o);
+          // As CDAMarket._try_match: any remainder is active while matching,
+          // then a remainder at or under 1e-12 kWh leaves the book.
           for (;;) {
             let bb = null, ba = null;
-            for (const b of bids) if (b.rem > 1e-12 && (!bb || b.p > bb.p || (b.p === bb.p && b.arr < bb.arr))) bb = b;
-            for (const k of asks) if (k.rem > 1e-12 && (!ba || k.p < ba.p || (k.p === ba.p && k.arr < ba.arr))) ba = k;
+            for (const b of bids) if (b.rem > 0 && (!bb || b.p > bb.p || (b.p === bb.p && b.arr < bb.arr))) bb = b;
+            for (const k of asks) if (k.rem > 0 && (!ba || k.p < ba.p || (k.p === ba.p && k.arr < ba.arr))) ba = k;
             if (!bb || !ba || bb.p < ba.p) break;
             const q = Math.min(bb.rem, ba.rem), p = 0.5 * (bb.p + ba.p);
             trades.push({ b: bb.a, s: ba.a, q, p }); local += q; pv += p * q; bb.rem -= q; ba.rem -= q;
           }
+          bids = bids.filter((b) => b.rem > 1e-12); asks = asks.filter((k) => k.rem > 1e-12);
         }
       }
     }
+    // Unmatched volume goes to the grid: what is left in the book (cda), or
+    // every order (logging), as in settle_step.
     let imp = 0, exp = 0;
-    for (const o of orders) { if (o.side === "buy") imp += o.rem; else exp += o.rem; }
+    if (backend === "cda") { for (const b of bids) imp += b.rem; for (const k of asks) exp += k.rem; }
+    else for (const o of orders) { if (o.side === "buy") imp += o.q; else exp += o.q; }
     // Settlement cash (same path for every backend).
     const mb = new Map(), ms = new Map();
     for (const tr of trades) {
@@ -649,28 +693,27 @@ function simulate(sc, backend, profileMap) {
       a.cash -= ub * cfg.retail; a.cash += us * cfg.feedIn;
       ag[a.idx].gridBuy = ub; ag[a.idx].gridSell = us; ag[a.idx].p2pBuy = mb.get(a.idx) || 0; ag[a.idx].p2pSell = ms.get(a.idx) || 0;
     }
-    // Physics slot: apply battery plans, fade, fallback.
-    let fbI = 0, fbE = 0, applied = 0, dust = 0;
+    // Physics slot: apply battery plans minute by minute, then the fallback.
+    let fbI = 0, fbE = 0, applied = 0, dust = 0, fade = 0, viol = 0;
     for (const a of live) {
       const r = ag[a.idx];
       if (!(r.side)) dust += r.res;
       if (!a.battery) { r.applied = 0; continue; }
-      let ap = 0, thr = 0;
-      if (r.flow > 0) { const [i, st] = a.battery.charge(r.flow); ap = i; thr = st; }
-      else if (r.flow < 0) { const [d, dr] = a.battery.discharge(-r.flow); ap = -d; thr = dr; }
-      fadeLossTotal += a.battery.fade(thr);
-      const sf = Math.abs(r.flow) - Math.abs(ap);
-      if (sf > 1e-9) { if (r.flow > 0) { fbE += sf; a.cash += sf * cfg.feedIn; } else { fbI += sf; a.cash -= sf * cfg.retail; } }
-      r.applied = ap; r.soc = a.battery.soc; applied += ap;
+      const slot = runSlot(a.battery, r.flow, minutes);
+      fade += slot.fadeLoss; viol += slot.violations;
+      if (slot.shortfall > 0) { if (r.flow > 0) { fbE += slot.shortfall; a.cash += slot.shortfall * cfg.feedIn; } else { fbI += slot.shortfall; a.cash -= slot.shortfall * cfg.retail; } }
+      r.applied = slot.applied; r.soc = a.battery.soc; applied += slot.applied;
     }
-    // Dust (residual under min order) is paid at the grid tariff but sends no order.
-    for (const a of live) { const r = ag[a.idx]; if (!r.side) { if (r.res > 0) a.cash += r.res * cfg.feedIn; else a.cash -= -r.res * cfg.retail; } r.cash = a.cash; }
+    fadeLossTotal += fade; violTotal += viol;
+    // Dust (residual under min order) sends no order; the settlement loop
+    // above already paid it at the grid tariff, as _apply_settlement_cash does.
+    for (const a of live) ag[a.idx].cash = a.cash;
     imp += fbI; exp += fbE;
     maxBalErr = Math.max(maxBalErr, Math.abs(gen - cons - applied - dust - (exp - imp)));
     const socs = live.filter((a) => a.battery).map((a) => a.battery.soc);
-    steps[t] = { t, gen, cons, imp, exp, local, n: trades.length, avgP: local > 0 ? pv / local : null, soc: socs.length ? socs.reduce((x, y) => x + y, 0) / socs.length : null, orders, trades, ag, fbI, fbE };
+    steps[t] = { t, gen, cons, imp, exp, local, n: trades.length, avgP: local > 0 ? pv / local : null, soc: socs.length ? socs.reduce((x, y) => x + y, 0) / socs.length : null, orders, trades, ag, fbI, fbE, fade, viol };
   }
-  return { T, spd, h, agents: agents.map((a) => ({ idx: a.idx, id: a.id, name: a.name, type: a.type, joinDay: a.joinDay, hasBatt: !!a.battery, cash: a.cash, fromCsv: a.fromCsv, cap: a.battery ? a.battery.capacity : 0, nominal: a.battery ? a.battery.nominal : 0 })), steps, maxBalErr, fadeLossTotal };
+  return { T, spd, h, agents: agents.map((a) => ({ idx: a.idx, id: a.id, name: a.name, type: a.type, joinDay: a.joinDay, hasBatt: !!a.battery, cash: a.cash, fromCsv: a.fromCsv, cap: a.battery ? a.battery.capacity : 0, nominal: a.battery ? a.battery.nominal : 0 })), steps, maxBalErr, fadeLossTotal, violTotal };
 }
 function kpis(run) {
   let gen = 0, cons = 0, imp = 0, exp = 0, local = 0, n = 0, buy = 0, sell = 0, pv = 0;
@@ -682,6 +725,8 @@ function kpis(run) {
   const cost = -run.agents.reduce((x, a) => x + a.cash, 0);
   return { gen, cons, imp, exp, local, n, buy, sell, dep: cons > 0 ? imp / cons : NaN, success: buy + sell > 0 ? 2 * local / (buy + sell) : NaN, fill: buy > 0 ? local / buy : NaN, cost, avgP: local > 0 ? pv / local : NaN };
 }
+
+/* ================= ENGINE END ================= */
 
 /* ================= Scenarios ================= */
 const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.5, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
