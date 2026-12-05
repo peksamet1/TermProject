@@ -15,6 +15,7 @@ the suite.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import shutil
@@ -24,7 +25,15 @@ from pathlib import Path
 import pytest
 
 from microgrid.agents.household import ProsumerAgent
-from microgrid.config import SimulationConfig
+from microgrid.config import (
+    BATTERY_TRADING_TYPES,
+    CONSUMPTION_TYPES,
+    SELLER_TRADING_TYPES,
+    STANDARD,
+    TRADING_TYPES,
+    BehaviorConfig,
+    SimulationConfig,
+)
 from microgrid.market.base import OrderSide
 from microgrid.model import MicrogridModel
 
@@ -37,18 +46,31 @@ ENGINE_END = "/* ================= ENGINE END ================= */"
 # Python's and V8's float math may round the last digit differently.
 TOL = 1e-9
 
-# Cuts the engine block out of the page and runs it: JSON in, JSON out.
+# Cuts the engine block out of the page and runs one function body against
+# it, with ``engine`` (the block's names) and ``input`` in scope. JSON in,
+# JSON out; a thrown error comes back as {"error": message}.
+ENGINE_NAMES = (
+    "simulate", "assignBehaviors", "CONSUMPTION_TYPES", "TRADING_TYPES",
+    "SELLER_TRADING_TYPES", "BATTERY_TRADING_TYPES", "BEHAVIOR_WEIGHTS",
+)
 RUNNER = r"""
 const fs = require("fs");
-const [page, begin, end] = process.argv.slice(2);
+const [page, begin, end, names] = process.argv.slice(2);
 const html = fs.readFileSync(page, "utf8");
 const block = html.slice(html.indexOf(begin), html.indexOf(end));
-const engine = new Function(block + "\nreturn { simulate };")();
-const input = JSON.parse(fs.readFileSync(0, "utf8"));
+const engine = new Function(block + "\nreturn {" + names + "};")();
+const { body, input } = JSON.parse(fs.readFileSync(0, "utf8"));
+let out;
+try { out = { value: new Function("engine", "input", body)(engine, input) }; }
+catch (e) { out = { error: String(e.message) }; }
+process.stdout.write(JSON.stringify(out));
+"""
+SIMULATE = """
 const run = engine.simulate(input.scenario, input.backend, null, input.trace);
-process.stdout.write(JSON.stringify({
+return {
   maxBalErr: run.maxBalErr,
   violTotal: run.violTotal,
+  types: run.agents.map((a) => [a.consumptionType, a.tradingType]),
   steps: run.steps.map((st) => ({
     imp: st.imp, exp: st.exp, local: st.local, n: st.n,
     fbI: st.fbI, fbE: st.fbE, fade: st.fade, viol: st.viol,
@@ -56,7 +78,7 @@ process.stdout.write(JSON.stringify({
     trades: st.trades.map((tr) => [tr.b, tr.s, tr.q, tr.p]),
     agents: st.ag.map((r) => [r.cash, r.soc, r.res, r.flow, r.applied]),
   })),
-}));
+};
 """
 
 
@@ -107,7 +129,12 @@ def _python_run(config: SimulationConfig) -> tuple[dict, dict, list[dict]]:
     with MicrogridModel(config=config) as model:
         agents = sorted(model.agents, key=lambda a: a.unique_id)
         index = {agent.unique_id: i for i, agent in enumerate(agents)}
-        trace = {"gen": [[] for _ in agents], "load": [[] for _ in agents], "order": []}
+        trace = {
+            "gen": [[] for _ in agents],
+            "load": [[] for _ in agents],
+            "order": [],
+            "types": [[a.consumption_type, a.trading_type] for a in agents],
+        }
         steps = []
         for t in range(config.total_steps):
             model.step()
@@ -143,16 +170,23 @@ def _python_run(config: SimulationConfig) -> tuple[dict, dict, list[dict]]:
         return _scenario(config, agents), trace, steps
 
 
-def _web_run(scenario: dict, backend: str, trace: dict | None, tmp_path: Path) -> dict:
+def _engine(body: str, tmp_path: Path, **inputs) -> dict:
+    """{"value": ...} or {"error": message} of ``body`` run on the engine."""
     runner = tmp_path / "runner.js"
     runner.write_text(RUNNER)
     done = subprocess.run(
-        [NODE, str(runner), str(PAGE), ENGINE_BEGIN, ENGINE_END],
-        input=json.dumps({"scenario": scenario, "backend": backend, "trace": trace}),
+        [NODE, str(runner), str(PAGE), ENGINE_BEGIN, ENGINE_END, ",".join(ENGINE_NAMES)],
+        input=json.dumps({"body": body, "input": inputs}),
         capture_output=True, text=True, timeout=120, check=False,
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
+
+
+def _web_run(scenario: dict, backend: str, trace: dict | None, tmp_path: Path) -> dict:
+    out = _engine(SIMULATE, tmp_path, scenario=scenario, backend=backend, trace=trace)
+    assert "error" not in out, out.get("error")
+    return out["value"]
 
 
 def _assert_same(python, web, where: str = "") -> None:
@@ -173,6 +207,7 @@ def _assert_same(python, web, where: str = "") -> None:
 def _assert_replays(config: SimulationConfig, tmp_path: Path) -> list[dict]:
     scenario, trace, steps = _python_run(config)
     web = _web_run(scenario, config.market_backend, trace, tmp_path)
+    assert web["types"] == trace["types"]
     for t, (python, page) in enumerate(zip(steps, web["steps"], strict=True)):
         _assert_same(python, page, f"step {t}")
     return steps
@@ -212,3 +247,121 @@ def test_page_engine_runs_on_its_own_generators(tmp_path):
         assert len(run["steps"]) == 96
         assert run["maxBalErr"] < 1e-9
         assert run["violTotal"] == 0
+
+
+# --- Behavior types: tables and assignment ---------------------------------
+
+
+def _homes(*, manual: dict | None = None) -> list[dict]:
+    """Six prosumers (the last two without a battery) and four consumers;
+    ``manual`` maps a name to its hand-picked (consumption, trading) fields."""
+    homes = [
+        {"id": f"H{i}", "name": f"Prosumer-{i}", "type": "prosumer", "battKwh": 10 if i <= 4 else 0}
+        for i in range(1, 7)
+    ] + [{"id": f"C{i}", "name": f"Consumer-{i}", "type": "consumer", "battKwh": 0} for i in range(1, 5)]
+    for home in homes:
+        home.update((manual or {}).get(home["name"], {}))
+    return homes
+
+
+ASSIGN = """
+return engine.assignBehaviors(input.homes, input.behavior, input.seed, new Set(input.csv || []));
+"""
+
+
+def _assign(tmp_path: Path, homes: list[dict], seed: int = 42, csv=(), **shares) -> dict:
+    behavior = {"consumptionShare": shares.get("consumption", 0), "tradingShare": shares.get("trading", 0)}
+    return _engine(ASSIGN, tmp_path, homes=homes, behavior=behavior, seed=seed, csv=list(csv))
+
+
+def test_type_tables_match_config_py(tmp_path):
+    """The page's tables are copies; any edit to config.py must reach them."""
+    tables = _engine(
+        "return { consumption: engine.CONSUMPTION_TYPES, trading: engine.TRADING_TYPES,"
+        " seller: engine.SELLER_TRADING_TYPES, battery: engine.BATTERY_TRADING_TYPES,"
+        " weights: engine.BEHAVIOR_WEIGHTS };",
+        tmp_path,
+    )["value"]
+    default = BehaviorConfig()
+    assert list(tables["consumption"]) == list(CONSUMPTION_TYPES)
+    assert list(tables["trading"]) == list(TRADING_TYPES)
+    assert tables["consumption"] == {
+        name: dataclasses.asdict(b) for name, b in default.consumption_types.items()
+    }
+    assert tables["trading"] == {name: dataclasses.asdict(b) for name, b in default.trading_types.items()}
+    assert tables["seller"] == list(SELLER_TRADING_TYPES)
+    assert tables["battery"] == list(BATTERY_TRADING_TYPES)
+    assert tables["weights"] == {
+        "consumption": default.consumption_weights, "trading": default.trading_weights,
+    }
+
+
+def test_shares_pick_round_half_up_of_the_eligible_homes(tmp_path):
+    homes = _homes()
+    seen = set()
+    for seed in range(20):
+        out = _assign(tmp_path, homes, seed=seed, consumption=0.5, trading=0.5)["value"]
+        # All ten homes can take a consumption type and a trading type
+        # (a consumer can still be an eager or a bargain buyer): 5 of 10.
+        assert sum(t != STANDARD for t in out["consumption"]) == 5
+        assert sum(t != STANDARD for t in out["trading"]) == 5
+        for home, trading in zip(homes, out["trading"]):
+            if home["type"] == "consumer":
+                assert trading not in SELLER_TRADING_TYPES + BATTERY_TRADING_TYPES
+            if home["battKwh"] == 0:
+                assert trading not in BATTERY_TRADING_TYPES
+        seen.update(out["trading"])
+    assert seen == set(TRADING_TYPES)  # every type does occur
+    # 0.25 x 10 = 2.5 rounds half up to 3, as in model._assign_axis.
+    out = _assign(tmp_path, homes, consumption=0.25)["value"]
+    assert sum(t != STANDARD for t in out["consumption"]) == 3
+
+
+def test_assignment_is_seeded_and_axes_are_independent(tmp_path):
+    homes = _homes()
+    first = _assign(tmp_path, homes, consumption=0.5, trading=0.3)["value"]
+    assert _assign(tmp_path, homes, consumption=0.5, trading=0.3)["value"] == first
+    # Changing one share never moves the other axis (own streams).
+    other = _assign(tmp_path, homes, consumption=0.5, trading=0.8)["value"]
+    assert other["consumption"] == first["consumption"]
+    off = _assign(tmp_path, homes)["value"]
+    assert set(off["consumption"]) == set(off["trading"]) == {STANDARD}
+
+
+def test_hand_picked_types_are_kept_and_left_out_of_the_share(tmp_path):
+    manual = {
+        "Prosumer-1": {"tradingType": "night_seller", "consumptionType": "standard"},
+        "Consumer-1": {"consumptionType": "home_office", "tradingType": "auto"},
+    }
+    out = _assign(tmp_path, _homes(manual=manual), consumption=0.5, trading=0.5)["value"]
+    assert out["trading"][0] == "night_seller"
+    assert out["consumption"][0] == STANDARD  # picked by hand, so not drawn
+    assert out["consumption"][6] == "home_office"
+    # Consumption: two homes picked by hand, round(0.5 x 8) = 4 drawn.
+    # Trading: "auto" is not a pick, so round(0.5 x 9) = 5 drawn.
+    assert sum(t != STANDARD for i, t in enumerate(out["consumption"]) if i not in (0, 6)) == 4
+    assert sum(t != STANDARD for i, t in enumerate(out["trading"]) if i != 0) == 5
+
+
+@pytest.mark.parametrize(
+    ("name", "fields", "message"),
+    [
+        ("Consumer-1", {"tradingType": "cheap_seller"}, "needs PV"),
+        ("Prosumer-5", {"tradingType": "night_seller"}, "needs PV and a battery"),
+        ("Prosumer-1", {"tradingType": "hoarder"}, "unknown trading type"),
+        ("Prosumer-1", {"consumptionType": "gamer"}, "unknown consumption type"),
+    ],
+)
+def test_a_hand_picked_type_the_home_cannot_take_is_an_error(name, fields, message, tmp_path):
+    out = _assign(tmp_path, _homes(manual={name: fields}))
+    assert message in out["error"] and name in out["error"]
+
+
+def test_csv_homes_stay_standard_on_the_consumption_axis(tmp_path):
+    manual = {"Prosumer-2": {"consumptionType": "ev_owner"}}
+    out = _assign(tmp_path, _homes(manual=manual), consumption=1.0, csv=("H1", "H2"))["value"]
+    assert out["consumption"][:2] == [STANDARD, STANDARD]
+    assert all(t != STANDARD for t in out["consumption"][2:])  # share 1: every other home
+    assert any("ev_owner not applied" in w for w in out["warnings"])
+    # H2 was picked by hand, so only H1 counts as a CSV home left to the share.
+    assert any("1 home(s) with a CSV profile" in w for w in out["warnings"])
