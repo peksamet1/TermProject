@@ -6,7 +6,9 @@ Two tabs:
 
 - Simulation: the live run. Community totals and the selected household
   share this page. A day and a time pick one recorded step.
-  Does not open ZeroMQ sockets.
+  Does not open ZeroMQ sockets. Two sliders give a share of the homes a
+  consumption or trading behavior type (``BehaviorConfig``); 0 is the
+  standard run.
 - Saved analysis: the season comparison written by
   ``python -m experiments.analyze``. The panel does not recompute it.
 """
@@ -25,6 +27,7 @@ from mesa.visualization import solara_viz as mesa_viz
 from mesa.visualization.utils import update_counter
 
 from microgrid.agents.household import ProsumerAgent
+from microgrid.config import STANDARD, BehaviorConfig, SimulationConfig
 from microgrid.metrics import (
     balance_error_kwh,
     community_cost_tl,
@@ -102,6 +105,22 @@ model_params = {
         "values": ["cda", "logging"],
         "label": "Market",
     },
+    "consumption_share": {
+        "type": "SliderFloat",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.1,
+        "label": "Share with a consumption type",
+    },
+    "trading_share": {
+        "type": "SliderFloat",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.1,
+        "label": "Share with a trading type",
+    },
     "seed": {
         "type": "SliderInt",
         "value": 42,
@@ -116,6 +135,29 @@ _PAGE_NAMES = {0: "Simulation", 1: "Saved analysis"}
 _STATE = {"IDLE": "Idle", "BUYING": "Buying", "SELLING": "Selling"}
 _SEASON = {"summer": "Summer", "winter": "Winter"}
 _BACKEND = {"logging": "grid only", "cda": "local market"}
+
+
+class PanelModel(MicrogridModel):
+    """The panel's model: ``MicrogridModel`` plus the two behavior shares.
+
+    SolaraViz rebuilds the model from its keyword arguments, and the shares
+    live in ``SimulationConfig.behavior``, so they are turned into a config
+    here instead of widening the model's own constructor.
+    """
+
+    def __init__(self, *, consumption_share: float = 0.0, trading_share: float = 0.0, **kwargs) -> None:
+        behavior = BehaviorConfig(consumption_share=consumption_share, trading_share=trading_share)
+        super().__init__(config=SimulationConfig(behavior=behavior), **kwargs)
+
+
+def types_text(consumption_type: str, trading_type: str) -> str:
+    """Label of a home's behavior types; empty for a standard home."""
+    if consumption_type == trading_type == STANDARD:
+        return ""
+    return (
+        f" · consumption {consumption_type.replace('_', ' ')}"
+        f" · trading {trading_type.replace('_', ' ')}"
+    )
 
 
 def _style_ax(ax, ylabel: str, xlabel: str = "Step") -> None:
@@ -523,7 +565,8 @@ def Simulation(model: MicrogridModel):
         soc_text = "—" if pd.isna(soc) else f"{float(soc):.2f}"
         state = _STATE.get(row["State"], row["State"])
         solara.Markdown(
-            f"**{row['Label']}** · {state} · SoC {soc_text} · "
+            f"**{row['Label']}**{types_text(row['ConsumptionType'], row['TradingType'])} · "
+            f"{state} · SoC {soc_text} · "
             f"cash {float(row['CashTL']):.2f} TL · "
             f"generation {float(row['Generation']):.2f} kWh · "
             f"load {float(row['Consumption']):.2f} kWh · "
@@ -531,7 +574,8 @@ def Simulation(model: MicrogridModel):
         )
     else:
         solara.Markdown(
-            f"**{agent.label}** · {_STATE.get(agent.state.value, agent.state.value)} · "
+            f"**{agent.label}**{types_text(agent.consumption_type, agent.trading_type)} · "
+            f"{_STATE.get(agent.state.value, agent.state.value)} · "
             f"SoC {_soc_text(agent)} · cash {agent.cash_tl:.2f} TL · "
             f"generation scale {agent.generation_scale:.1f} · load scale {agent.load_scale:.1f}"
         )
@@ -681,7 +725,7 @@ def NamedComponentsView(components, model):
 
 mesa_viz.ComponentsView = NamedComponentsView
 
-model = MicrogridModel()
+model = PanelModel()
 
 page = SolaraViz(
     model,

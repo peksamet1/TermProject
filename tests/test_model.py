@@ -8,6 +8,7 @@ must keep holding.
 import math
 import warnings
 
+import pandas as pd
 import pytest
 
 from microgrid.agents.household import ConsumerAgent, ProsumerAgent
@@ -411,3 +412,50 @@ def test_night_seller_never_sells_into_its_reserve(backend):
     window = sellers[(hour >= behavior.window_start_hour) & (hour < behavior.window_end_hour)]
     assert (window["SoC"] >= behavior.reserve_soc - 1e-9).all()
     assert (window["BatteryFlow"] < 0).any()
+
+
+# --- Development panel (app.py) --------------------------------------------
+
+
+@pytest.fixture
+def panel(monkeypatch):
+    """app.py, imported without a server. Solara's usage statistics are
+    switched off anyway: the project sends no traffic beyond 127.0.0.1."""
+    monkeypatch.setenv("SOLARA_TELEMETRY_MIXPANEL_ENABLE", "False")
+    import app
+
+    return app
+
+
+def test_panel_model_at_zero_shares_is_the_standard_run(panel):
+    kwargs = dict(num_prosumers=6, num_consumers=4, seed=42, market_backend="cda")
+    with panel.PanelModel(consumption_share=0.0, trading_share=0.0, **kwargs) as shown:
+        shown.run(96)
+        got = shown.datacollector.get_model_vars_dataframe()
+    with MicrogridModel(**kwargs) as plain:
+        plain.run(96)
+        expected = plain.datacollector.get_model_vars_dataframe()
+    pd.testing.assert_frame_equal(got, expected)
+
+
+def test_panel_model_assigns_the_same_types_as_the_config(panel):
+    shown = panel.PanelModel(consumption_share=0.5, trading_share=0.5, seed=42)
+    behavior = BehaviorConfig(consumption_share=0.5, trading_share=0.5)
+    direct = MicrogridModel(config=SimulationConfig(seed=42, behavior=behavior))
+    assert _types(shown) == _types(direct)
+    assert any(pair != (STANDARD, STANDARD) for pair in _types(shown))
+
+
+def test_panel_sliders_are_model_keywords(panel):
+    from mesa.visualization.solara_viz import _check_model_params
+
+    _check_model_params(panel.PanelModel(), panel.model_params)  # raises on a bad name
+    for name in ("consumption_share", "trading_share"):
+        assert panel.model_params[name]["value"] == 0.0
+    assert set(panel.model_params["market_backend"]["values"]) == {"cda", "logging"}
+
+
+def test_panel_labels_only_non_standard_homes(panel):
+    assert panel.types_text(STANDARD, STANDARD) == ""
+    text = panel.types_text("home_office", "night_seller")
+    assert "home office" in text and "night seller" in text
