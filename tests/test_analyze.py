@@ -259,10 +259,12 @@ from experiments import validate  # noqa: E402
 from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY  # noqa: E402
 
 
-def _fake_pvgis(path: Path) -> Path:
-    """500 W from 09:00 to 14:59 Istanbul time (UTC+3) every day of 2019."""
-    hours = pd.date_range("2019-01-01", "2019-12-31 23:00", freq="h")
-    rows = [{"time": t.strftime("%Y%m%d:%H10"), "P": 500.0 if 9 <= (t.hour + 3) % 24 <= 14 else 0.0}
+def _fake_pvgis(path: Path, watts: dict | None = None) -> Path:
+    """``watts[year]`` W (default 500 in 2019) from 09:00 to 14:59 Istanbul
+    time (UTC+3) every day; timestamps are UTC as in a PVGIS file."""
+    watts = watts or {2019: 500.0}
+    hours = pd.date_range(f"{min(watts)}-01-01", f"{max(watts)}-12-31 23:00", freq="h")
+    rows = [{"time": t.strftime("%Y%m%d:%H10"), "P": watts[t.year] if 9 <= (t.hour + 3) % 24 <= 14 else 0.0}
             for t in hours]
     path.write_text(json.dumps({"outputs": {"hourly": rows}}))
     return path
@@ -301,6 +303,23 @@ def test_pvgis_months_are_read_in_istanbul_time(tmp_path):
     assert months["mean_hour"].to_numpy() == pytest.approx([11.5] * 12)  # hours 9..14
 
 
+def test_pvgis_years_give_the_mean_and_the_spread(tmp_path):
+    """Two years, 500 W and 1000 W: months are averaged over both years, the
+    yearly table keeps them apart, and the hours that UTC+3 pushes into the
+    year after the file are dropped."""
+    real = validate.real_pv(_fake_pvgis(tmp_path / "pv.json", {2018: 500.0, 2019: 1000.0}))
+    assert real["year"].max() == 2019
+    years = validate.pv_years(real)
+    assert years.loc[2018].to_numpy() == pytest.approx([3.0] * 12)
+    assert years.loc[2019].to_numpy() == pytest.approx([6.0] * 12)
+    synthetic = validate.synthetic_pv(seeds=(42,))
+    monthly = validate.pv_monthly(synthetic, real, horizontal=real)
+    assert monthly["pvgis_kwh_per_kwp_day"].to_numpy() == pytest.approx([4.5] * 12)
+    assert monthly["pvgis_year_min"].to_numpy() == pytest.approx([3.0] * 12)
+    assert monthly["pvgis_year_max"].to_numpy() == pytest.approx([6.0] * 12)
+    assert monthly["pvgis_horizontal_kwh_per_kwp_day"].to_numpy() == pytest.approx([4.5] * 12)
+
+
 def test_synthetic_pv_lands_just_under_the_table_it_targets():
     """The cloud factor is normal(0.9, 0.15) clipped to [0.2, 1]; the clip at
     1 pulls its mean under 0.9, so every month ends a little below the table."""
@@ -335,14 +354,16 @@ def test_validate_main_writes_the_bundle(tmp_path):
     out = tmp_path / "out"
     code = validate.main([
         "--pvgis", str(_fake_pvgis(tmp_path / "pv.json")),
+        "--pvgis-horizontal", str(tmp_path / "no_horizontal.json"),  # missing: skipped
         "--opsd", str(_fake_opsd(tmp_path / "opsd.csv")),
         "--seeds", "42", "--out", str(out),
     ])
     assert code == 0
-    for name in ("pv_monthly.csv", "load_shape.csv", "load_homes.csv", "pv.png", "load.png", "summary.md"):
+    for name in ("pv_monthly.csv", "pv_years.csv", "load_shape.csv", "load_homes.csv", "pv.png", "load.png", "summary.md"):
         assert (out / name).is_file(), name
     monthly = pd.read_csv(out / "pv_monthly.csv")
     assert monthly["pvgis_kwh_per_kwp_day"].to_numpy() == pytest.approx([3.0] * 12)
+    assert "pvgis_horizontal_kwh_per_kwp_day" not in monthly
     homes = pd.read_csv(out / "load_homes.csv")["home"].tolist()
     assert "residential1" not in homes and "residential2" in homes
 

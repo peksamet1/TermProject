@@ -7,8 +7,12 @@ touching the model: it only reads ``microgrid`` and the raw data files.
 
 - PV: the synthetic ``SolarProfile`` (Istanbul, one year, several seeds, so
   the cloud noise is what the model really produces) against PVGIS 5.3 for
-  Istanbul 2019, 1 kWp. Per month: mean daily yield, hours with output and
-  the output-weighted mean hour.
+  Istanbul, 1 kWp, every year the file holds (2005-2023 by default). Per
+  month: mean daily yield, its lowest and highest yearly value, hours with
+  output and the output-weighted mean hour. The main series is a panel
+  tilted 30° to the south, as the project's PVGIS profile; a horizontal
+  series, when given, shows how much of a gap the tilt explains. Many years
+  keep one year's weather out of the comparison.
 - Load: the noise-free synthetic ``ConsumptionProfile`` against the six
   homes of OPSD Household Data (Konstanz, Germany, 15 minutes). A home's
   consumption is grid import plus PV minus export; residential1 has PV but
@@ -25,7 +29,7 @@ Run from the repo root once the data is downloaded (see data/README.md):
 
     python -m experiments.validate
 
-writes ``results/validation/``: ``pv_monthly.csv``, ``load_shape.csv``,
+writes ``results/validation/``: ``pv_monthly.csv``, ``pv_years.csv``, ``load_shape.csv``,
 ``load_homes.csv``, ``pv.png``, ``load.png`` and ``summary.md``.
 """
 
@@ -40,10 +44,11 @@ import numpy as np
 import pandas as pd
 
 from microgrid.profiles.consumption import ConsumptionProfile
-from microgrid.profiles.real_data import read_pvgis
+from microgrid.profiles.real_data import ISTANBUL_UTC_OFFSET, read_pvgis
 from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY, SolarProfile, month_of_day
 
-PVGIS_PATH = Path("data/raw/pvgis/istanbul_2019.json")
+PVGIS_PATH = Path("data/raw/pvgis/istanbul_2005_2023_angle30.json")
+PVGIS_HORIZONTAL_PATH = Path("data/raw/pvgis/istanbul_2005_2023_angle0.json")
 OPSD_PATH = Path("data/raw/opsd/household_data_15min_singleindex.csv")
 RESULTS_DIR = Path("results/validation")
 SEEDS = (42, 43, 44, 45, 46)
@@ -75,7 +80,7 @@ HEAT_PUMP_HOMES = ("residential4",)
 
 def synthetic_pv(seeds=SEEDS) -> pd.DataFrame:
     """One year of the synthetic profile for 1 kWp, mean over ``seeds``:
-    one row per 15-minute step (day of year, hour, kWh)."""
+    one row per 15-minute step (date = day of year, month 0-11, hour, kWh)."""
     steps = 365 * STEPS_PER_DAY
     energy = np.zeros(steps)
     for seed in seeds:
@@ -85,28 +90,40 @@ def synthetic_pv(seeds=SEEDS) -> pd.DataFrame:
         )
         energy += [profile.energy_at(t) for t in range(steps)]
     t = np.arange(steps)
+    day = t // STEPS_PER_DAY + 1
     return pd.DataFrame({
-        "day": t // STEPS_PER_DAY + 1,
+        "date": day,
+        "month": [month_of_day(int(d)) for d in day],
         "hour": (t % STEPS_PER_DAY) * STEP_HOURS,
         "kwh": energy / len(seeds),
     })
 
 
 def real_pv(path: Path) -> pd.DataFrame:
-    """PVGIS for 1 kWp as hourly kWh in Istanbul local time; the hours that
-    the UTC+3 shift pushes into the next year are dropped."""
+    """PVGIS for 1 kWp as hourly kWh in Istanbul local time, any number of
+    years (date, year, month 0-11, hour, kWh). The hours that the UTC+3 shift
+    pushes past the file's last year are dropped."""
     series = read_pvgis(path)
-    series = series[series.index.year == series.index[0].year]
+    last_year = (series.index[-1] - ISTANBUL_UTC_OFFSET).year
+    series = series[series.index.year <= last_year]
+    index = series.index
     return pd.DataFrame({
-        "day": series.index.day_of_year,
-        "hour": series.index.hour + series.index.minute / 60,
+        "date": index.normalize(),
+        "year": index.year,
+        "month": index.month - 1,
+        "hour": index.hour + index.minute / 60,
         "kwh": series.to_numpy(),  # kW over one hour
     })
 
 
+def pv_years(real: pd.DataFrame) -> pd.DataFrame:
+    """Mean daily yield of every month of every year (years x months)."""
+    daily = real.groupby("date").agg(year=("year", "first"), month=("month", "first"), kwh=("kwh", "sum"))
+    return daily.groupby(["year", "month"])["kwh"].mean().unstack("month")
+
+
 def _per_month(frame: pd.DataFrame, step_hours: float) -> pd.DataFrame:
-    frame = frame.assign(month=[month_of_day(int(d)) for d in frame["day"]])
-    daily = frame.groupby("day").agg(
+    daily = frame.groupby("date").agg(
         month=("month", "first"),
         kwh=("kwh", "sum"),
         lit=("kwh", lambda k: (k > 0).sum() * step_hours),
@@ -119,21 +136,32 @@ def _per_month(frame: pd.DataFrame, step_hours: float) -> pd.DataFrame:
     return out
 
 
-def pv_monthly(synthetic: pd.DataFrame, real: pd.DataFrame) -> pd.DataFrame:
-    """Month by month: the table the model targets, what it produces, PVGIS."""
+def pv_monthly(synthetic: pd.DataFrame, real: pd.DataFrame,
+               horizontal: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Month by month: the table the model targets, what it produces, PVGIS
+    (mean over the years, and the lowest and highest yearly month), and the
+    horizontal PVGIS series when given."""
     syn = _per_month(synthetic, STEP_HOURS)
     pvgis = _per_month(real, 1.0)
+    years = pv_years(real)
     out = pd.DataFrame({
         "month": MONTHS,
         "table_kwh_per_kwp_day": ISTANBUL_KWH_PER_KWP_DAY,
         "synthetic_kwh_per_kwp_day": syn["daily_kwh"].to_numpy(),
         "pvgis_kwh_per_kwp_day": pvgis["daily_kwh"].to_numpy(),
+        "pvgis_year_min": years.min().to_numpy(),
+        "pvgis_year_max": years.max().to_numpy(),
         "synthetic_lit_hours": syn["lit_hours"].to_numpy(),
         "pvgis_lit_hours": pvgis["lit_hours"].to_numpy(),
         "synthetic_mean_hour": syn["mean_hour"].to_numpy(),
         "pvgis_mean_hour": pvgis["mean_hour"].to_numpy(),
     })
     out["diff_pct"] = 100 * (out["synthetic_kwh_per_kwp_day"] / out["pvgis_kwh_per_kwp_day"] - 1)
+    if horizontal is not None:
+        flat = _per_month(horizontal, 1.0)
+        out["pvgis_horizontal_kwh_per_kwp_day"] = flat["daily_kwh"].to_numpy()
+        out["diff_horizontal_pct"] = 100 * (out["synthetic_kwh_per_kwp_day"]
+                                            / out["pvgis_horizontal_kwh_per_kwp_day"] - 1)
     return out
 
 
@@ -245,14 +273,23 @@ def plot_pv(monthly: pd.DataFrame, path: Path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(9, 4.2), layout="constrained")
+    fig, ax = plt.subplots(figsize=(10, 4.4), layout="constrained")
     x = np.arange(12)
-    ax.bar(x - 0.2, monthly["pvgis_kwh_per_kwp_day"], 0.4, label="PVGIS Istanbul 2019", color="#2a78d6")
-    ax.bar(x + 0.2, monthly["synthetic_kwh_per_kwp_day"], 0.4, label="Synthetic (model)", color="#e39b2b")
-    ax.plot(x, monthly["table_kwh_per_kwp_day"], "k_", markersize=14, label="Table the model targets")
+    flat = "pvgis_horizontal_kwh_per_kwp_day" in monthly
+    width = 0.27 if flat else 0.4
+    tilted = monthly["pvgis_kwh_per_kwp_day"]
+    ax.bar(x - width, tilted, width, color="#2a78d6", label="PVGIS 30° south, mean of years",
+           yerr=[tilted - monthly["pvgis_year_min"], monthly["pvgis_year_max"] - tilted],
+           capsize=3, error_kw={"linewidth": 1, "ecolor": "#52514e"})
+    if flat:
+        ax.bar(x, monthly["pvgis_horizontal_kwh_per_kwp_day"], width, color="#8aa0b8", label="PVGIS horizontal")
+    ax.bar(x + (width if flat else 0), monthly["synthetic_kwh_per_kwp_day"], width,
+           color="#e39b2b", label="Synthetic (model)")
+    ax.plot(x + (width if flat else 0), monthly["table_kwh_per_kwp_day"], "k_", markersize=12,
+            label="Table the model targets")
     ax.set_xticks(x, MONTHS)
     ax.set_ylabel("kWh per kWp per day")
-    ax.set_title("PV yield by month, 1 kWp")
+    ax.set_title("PV yield by month, 1 kWp (whiskers: lowest and highest year)")
     ax.legend(frameon=False)
     ax.spines[["top", "right"]].set_visible(False)
     fig.savefig(path, dpi=150)
@@ -286,36 +323,53 @@ def plot_load(shapes: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
-def write_summary(monthly: pd.DataFrame, shapes: pd.DataFrame, homes: pd.DataFrame,
+_MONTH_DAYS = np.array([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])
+
+
+def write_summary(monthly: pd.DataFrame, years: pd.DataFrame, shapes: pd.DataFrame, homes: pd.DataFrame,
                   counts: dict, seeds, path: Path) -> None:
     synthetic = synthetic_load_day()
-    annual_syn = float((monthly["synthetic_kwh_per_kwp_day"] * [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]).sum())
-    annual_pvgis = float((monthly["pvgis_kwh_per_kwp_day"] * [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]).sum())
+    flat = "pvgis_horizontal_kwh_per_kwp_day" in monthly
+    annual_syn = float((monthly["synthetic_kwh_per_kwp_day"] * _MONTH_DAYS).sum())
+    annual_years = (years * _MONTH_DAYS).sum(axis=1)
+    annual_pvgis = float(annual_years.mean())
+    above = [r.month for r in monthly.itertuples() if r.synthetic_kwh_per_kwp_day > r.pvgis_year_max]
+    below = [r.month for r in monthly.itertuples() if r.synthetic_kwh_per_kwp_day < r.pvgis_year_min]
     lines = [
         "# Profile validation (Model Doğrulama Planı, Aşama 1)",
         "",
         f"Synthetic PV: `SolarProfile`, 1 kWp, start day 1, 365 days, mean of seeds {list(seeds)}.",
-        "PVGIS: 5.3, Istanbul 41.01/28.98, 2019, 1 kWp, 14% loss, 30° south, local time UTC+3.",
+        f"PVGIS: 5.3, SARAH3, Istanbul 41.01/28.98, {years.index.min()}-{years.index.max()} "
+        f"({len(years)} years), 1 kWp, 14% loss, 30° south" + (", and horizontal" if flat else "")
+        + ", local time UTC+3.",
         "Synthetic load: standard `ConsumptionProfile`, scale 1, noise off.",
         "OPSD: Household Data 2020-04-15, Konstanz (DE), local time, complete days only.",
         "",
         "## PV",
         "",
-        f"Annual yield: synthetic {annual_syn:.1f}, PVGIS {annual_pvgis:.1f} kWh/kWp "
-        f"({100 * (annual_syn / annual_pvgis - 1):+.1f}%).",
+        f"Annual yield: synthetic {annual_syn:.1f} kWh/kWp; PVGIS 30° mean {annual_pvgis:.1f} "
+        f"(years {annual_years.min():.1f}-{annual_years.max():.1f}), synthetic "
+        f"{100 * (annual_syn / annual_pvgis - 1):+.1f}%.",
+        f"Synthetic above every year's value in: {', '.join(above) or 'no month'}; "
+        f"below every year's value in: {', '.join(below) or 'no month'}.",
         "",
-        "| Month | Table | Synthetic | PVGIS | Diff | Lit h syn / PVGIS | Mean hour syn / PVGIS |",
-        "|---|---|---|---|---|---|---|",
+        "| Month | Table | Synthetic | PVGIS 30° mean | Years min-max | Diff | "
+        + ("PVGIS 0° | Diff 0° | " if flat else "") + "Lit h syn / PVGIS | Mean hour syn / PVGIS |",
+        "|---|---|---|---|---|---|" + ("---|---|" if flat else "") + "---|---|",
     ]
     for row in monthly.itertuples():
+        horizontal = (f"{row.pvgis_horizontal_kwh_per_kwp_day:.2f} | {row.diff_horizontal_pct:+.1f}% | "
+                      if flat else "")
         lines.append(
             f"| {row.month} | {row.table_kwh_per_kwp_day:.2f} | {row.synthetic_kwh_per_kwp_day:.2f} | "
-            f"{row.pvgis_kwh_per_kwp_day:.2f} | {row.diff_pct:+.1f}% | {row.synthetic_lit_hours:.1f} / "
-            f"{row.pvgis_lit_hours:.0f} | {row.synthetic_mean_hour:.2f} / {row.pvgis_mean_hour:.2f} |"
+            f"{row.pvgis_kwh_per_kwp_day:.2f} | {row.pvgis_year_min:.2f}-{row.pvgis_year_max:.2f} | "
+            f"{row.diff_pct:+.1f}% | {horizontal}{row.synthetic_lit_hours:.1f} / "
+            f"{row.pvgis_lit_hours:.1f} | {row.synthetic_mean_hour:.2f} / {row.pvgis_mean_hour:.2f} |"
         )
     lines += [
         "",
-        "Lit hours: PVGIS is hourly, so its count is whole hours. Mean hour: the output-weighted",
+        "Years min-max: the lowest and highest mean daily yield of that month over the years (30°).",
+        "Lit hours: PVGIS is hourly, so a day's count is whole hours. Mean hour: the output-weighted",
         "hour; the synthetic step is stamped at its start, PVGIS at the floored local hour, so",
         "differences under half an hour are within the time resolution.",
         "",
@@ -358,7 +412,9 @@ def write_summary(monthly: pd.DataFrame, shapes: pd.DataFrame, homes: pd.DataFra
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--pvgis", type=Path, default=PVGIS_PATH)
+    parser.add_argument("--pvgis", type=Path, default=PVGIS_PATH, help="PVGIS hourly JSON, 30° south")
+    parser.add_argument("--pvgis-horizontal", type=Path, default=PVGIS_HORIZONTAL_PATH,
+                        help="PVGIS hourly JSON for a horizontal panel; skipped if the file is missing")
     parser.add_argument("--opsd", type=Path, default=OPSD_PATH)
     parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     parser.add_argument("--out", type=Path, default=RESULTS_DIR)
@@ -367,17 +423,21 @@ def main(argv: list[str] | None = None) -> int:
         if not path.is_file():
             parser.error(f"{path} not found; download steps are in data/README.md")
 
-    monthly = pv_monthly(synthetic_pv(tuple(args.seeds)), real_pv(args.pvgis))
+    real = real_pv(args.pvgis)
+    horizontal = real_pv(args.pvgis_horizontal) if args.pvgis_horizontal.is_file() else None
+    monthly = pv_monthly(synthetic_pv(tuple(args.seeds)), real, horizontal)
+    years = pv_years(real)
     load, counts = read_opsd(args.opsd)
     shapes, homes = load_comparison(load)
 
     args.out.mkdir(parents=True, exist_ok=True)
     monthly.to_csv(args.out / "pv_monthly.csv", index=False)
+    years.rename(columns=dict(enumerate(MONTHS))).to_csv(args.out / "pv_years.csv")
     shapes.to_csv(args.out / "load_shape.csv", index=False)
     homes.to_csv(args.out / "load_homes.csv", index=False)
     plot_pv(monthly, args.out / "pv.png")
     plot_load(shapes, args.out / "load.png")
-    write_summary(monthly, shapes, homes, counts, args.seeds, args.out / "summary.md")
+    write_summary(monthly, years, shapes, homes, counts, args.seeds, args.out / "summary.md")
     print(f"Wrote {args.out}")
     return 0
 
