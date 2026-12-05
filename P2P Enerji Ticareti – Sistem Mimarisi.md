@@ -64,6 +64,7 @@ Her bileşen mevcut koddaki bir modüle ya da eklenecek tek bir dosyaya karşıl
 - Veri kaynağı (PSD 5.3, 5.4, 9.2): birincil kaynak açık kaynak sentetik veri setleri ve herkese açık tüketim profilleridir, İstanbul güneş ışınımına ölçeklenir. Uygun veri bulunamazsa mevcut sentetik üreticilerle aynı formatta algoritmik veri üretilir (sunum B-planı).
 - CSV formatı: `timestamp, household_id, pv_kw, load_kw`, her satır 15 dakikalık ortalama güç. Okuyucu kW değerini `step_hours` ile kWh'e çevirir. i. hane CSV'deki (i mod k). haneye bağlanır; koşu veri süresinden uzunsa veri başa sarar.
 - Kural: her ajan profilini adım başına bir kez okur ve aynı değerler piyasaya ve SimPy'ye gider. Sentetik profiller her çağrıda yeni rastgele sayı çektiği için ikinci okuma sonucu ve tekrarlanabilirliği bozar.
+- Tüketim tipleri (`BehaviorConfig.consumption_share`, varsayılan 0): hanelerin bir kısmının sentetik yük eğrisi değişir. `night_shift` gece yükü ×1.75 ve sabah zirvesi yok, `home_office` 09–17 yükü ×1.5, `ev_owner` 21:30'da 1.5 kW ek tepe, `low_usage` ölçek ×0.6 ve akşam zirvesi ×0.5; hepsi varsayım (README, "Davranış çeşitliliği"). Tip, eğriye deterministik iki terim ekler (saat penceresi çarpanı, ek Gauss tepesi); `energy_at()` çağrı başına yine tam bir gürültü çekilişi yapar. CSV modunda tüketim dosyadan geldiği için tüketim tipleri uygulanmaz; oran > 0 ise uyarı basılır.
 
 ### 4.2 Ajanlar (Mesa)
 
@@ -75,6 +76,9 @@ Her bileşen mevcut koddaki bir modüle ya da eklenecek tek bir dosyaya karşıl
   - Açık varsa: açığın s kadarı bataryadan, kalanı piyasadan; bid = perakende − buy\_margin × s × bant.
   - Bataryasız ajan: mevcut sabit marj. Fiyat her zaman \[feed-in, perakende\] bandında ve sonlu bir sayıdır; NaN fiyat reddedilir.
 - Neden adım başındaki SoC: pay ve fiyat, plan uygulanmadan önceki doluluğu kullanır. Plan uygulandıktan sonra okunsaydı satıcı yeni şarjla dolu, alıcı yeni deşarjla boş görünürdü.
+- Ticaret tipleri (`BehaviorConfig.trading_share`, varsayılan 0): her hane kendi `TradingStrategy` nesnesini alır. Fiyat tipleri (`opportunist`, `cheap_seller`, `eager_buyer`, `bargain_buyer`) geniş ya da dar sabit marjla, doluluktan bağımsız fiyat verir (`soc_pricing=False`); bataryanın payı değişmez. Böylece bazı emirler karşı tarafın fiyatını kaçırır ve CDA'nın fiyat önceliği sonucu belirler.
+- Gece satıcısı (`night_seller`, yalnızca bataryalı prosumer): gündüz fazlasının tamamını depolar, 18:00–23:00 penceresinde bataryadan yalnızca `reserve_soc` (0.30) üstündeki enerjiyi çıkarır; bu enerji önce evin kendi açığını karşılar, kalanı 3.27 TL'den satılır. Doluluk yedeğe inince açık piyasadan alınır. Saat, adım numarasından hesaplanır, profilden okunmaz.
+- Atama ayrı bir rastgele üreticiyle yapılır: `SeedSequence([seed, BEHAVIOR_STREAM])`, eksen başına bir alt akış, yalnızca model kurulurken. Ortak `model.rng`'den çekilseydi bütün profil gürültüsü kayar, aynı seed farklı sonuç verir ve Faz 6 rakamları geçersizleşirdi. İki oran da 0 iken çıktı özellikten önceki `main` ile bit düzeyinde aynıdır (altın kayıt testi). Atama yalnızca seed'e bağlı olduğu için baseline aynı evlere aynı tipleri verir. Tipler STATUS'a girmez (protokol v2 dondurulmuş).
 - Topoloji (PSD Tablo 2, "Spatial Topology"): tüm haneler tek mikrogridde ve tek CDA'ya katılır (PSD Şekil 1); iletişim tam mesh; peer listesi config'ten gelir. Mesafe ya da hat modeli yoktur (PSD 5.2).
 
 ### 4.3 İletişim (ZeroMQ)
@@ -118,7 +122,8 @@ Her bileşen mevcut koddaki bir modüle ya da eklenecek tek bir dosyaya karşıl
 
 - Mesa `DataCollector` (mevcut) adım verilerini toplar. `metrics.py`'deki fonksiyonlar KPI'ları bu çıktıdan ve iletişim sayacından hesaplar (Bölüm 8). Faz 5 performans deneyi ve Faz 6 analizi aynı fonksiyonları kullanır.
 - `experiments/perf_scale.py` aynı seed ve veriyle baseline (`logging`), süreç içi CDA ve `cda_zmq` koşar.
-- `experiments/analyze.py` (Faz 6) bu koşuyu 5–8 seed, yaz (gün 172) ve kış (gün 355) için tekrarlar; ortalama ± örneklem sapması verir. Duyarlılık tek faktörledir: batarya kapasitesi, prosumer oranı, PV tepe gücü, perakende fiyat. Çıktı `results/analysis/` altında CSV ve Matplotlib grafiktir. `--profiles` aynı ızgarayı CSV ile koşar. PSD 9.1 kanıt tablosu `evidence.md` olarak yazılır.
+- `experiments/analyze.py` (Faz 6) bu koşuyu 5–8 seed, yaz (gün 172) ve kış (gün 355) için tekrarlar; ortalama ± örneklem sapması verir. Duyarlılık tek faktörledir: batarya kapasitesi, prosumer oranı, PV tepe gücü, perakende fiyat; ayrıca tüketim tipi oranı, ticaret tipi oranı ve standart marj (kış noktası `trading_share` 0.2; her davranış ekseninde bir `cda_zmq` kontrolü). Çıktı `results/analysis/` altında CSV ve Matplotlib grafiktir. `--profiles` aynı ızgarayı CSV ile koşar. PSD 9.1 kanıt tablosu `evidence.md` olarak yazılır.
+- Kriter 3'ün ölçümü artık hesaplanıyor: kayıt aşamasında her adımın emirlerinden uyumlu hacim (`CompatibleKwh`) çıkarılır, piyasa aşamasına dokunulmaz. `match_rate` ve `min_step_match_rate` `run_kpis` içinde; tanım §8'de. Tip bazlı fatura ve baseline'a göre tip bazlı tasarruf da raporlanır.
 
 ### 4.7 Ön doğrulama
 
@@ -206,13 +211,13 @@ requirements.txt
 | --- | --- | --- |
 | Dil | Python 3.x | Mesa 3.5 için en az 3.12 |
 | Ajan tabanlı modelleme | Mesa 3 | `mesa[viz]~=3.5` (mevcut) |
-| İletişim | ZeroMQ | `pyzmq` (eklenecek) |
+| İletişim | ZeroMQ | `pyzmq` |
 | Ayrık olaylı simülasyon | SimPy | `simpy` 4 |
 | Veri | Pandas, NumPy | mevcut |
-| Görselleştirme | Matplotlib, Plotly | `plotly` eklenecek |
+| Görselleştirme | Matplotlib, Plotly | ikisi de `requirements.txt`'te |
 | Sürüm kontrolü | Git, GitHub | `peksamet1/TermProject` |
 | Dokümantasyon | Google Drive, Google Docs |  |
-| Test | pytest | mevcut test paketi (54 test) |
+| Test | pytest | 393 test + 6 yavaş test (`pytest -m slow`); 5 Aralık 2026, `behaviors` dalı, Python 3.13.1 |
 
 ## 8. Başarı metrikleri
 
@@ -222,8 +227,8 @@ Her metrik PSD 9.1'deki bir başarı kriterine bağlıdır ve DataCollector çı
 | --- | --- | --- |
 | 1. Ajan modelleme (Mesa) | Her ajan farklı senaryolarda enerji dengesini, depolama durumunu ve karar mantığını hatasız korur | Her adımda Σ residual = export − import (tam eşitlik; eşik altı küçük residual'lar da şebekeye yazılır). SoC her dakika \[soc\_min, soc\_max\] içinde ve bir gün içinde gerçekten değişiyor. |
 | 2. P2P iletişim (ZeroMQ) | Tüm ajanlar mesajları kayıpsız ve bloklanmadan değiş tokuş eder | Kayıp = beklenen − alınan mesaj (0 olmalı). Zaman aşımı sayısı (0 olmalı). Onaylanan / eşleşen işlem = 1.0. |
-| 3. Piyasa (CDA) | Uyumlu teklif ve taleplerin çoğunluğu her döngüde eşleşir; tüm işlemler fiyat ve miktarla kaydedilir | Eşleşme oranı = eşleşen hacim / uyumlu hacim; uyumlu hacim, fiyatı kesişen (bid ≥ ask) emirler için min(Σ alış, Σ satış). Her adımda > 0.5 olmalı. Her işlem kaydında fiyat ve miktar var. |
+| 3. Piyasa (CDA) | Uyumlu teklif ve taleplerin çoğunluğu her döngüde eşleşir; tüm işlemler fiyat ve miktarla kaydedilir | Eşleşme oranı = eşleşen hacim / uyumlu hacim; uyumlu hacim, o adımın emirleriyle bir alışın fiyatı kendisine eşit ya da düşük her satışla eşleşebildiği en büyük toplam hacim (oran ≤ 1). Her adımda > 0.5 olmalı (`min_step_match_rate`). Her işlem kaydında fiyat ve miktar var. |
 | 4. Simülasyon ortamı (SimPy) | Zaman serisi verisiyle tüm dönem boyunca kararlı; fiziksel kısıt ihlali yok; Mesa-SimPy senkron | CSV verisinin tamamıyla koşu hatasız biter. Kısıt ihlali = 0. Her adımda env.now = model.time × 15. Fiziksel enerji dengesi: üretim − tüketim − batarya akışı = export − import (bataryanın iki kez uygulanmasını yakalar). |
 | 5. Performans değerlendirmesi | P2P'siz baseline'a göre makro şebeke bağımlılığında azalma; en az bir tam koşuda işlem oranı, gecikme ve bağımlılık raporlanır | Şebeke bağımlılığı = şebekeden alım / toplam tüketim; baseline'a göre azalma (%). İşlem başarı oranı = yerelde karşılanan emir hacmi / toplam emir hacmi. Gecikme: PUB-SUB (sent\_at farkı), REQ-REP gidiş-dönüş, adım başına iletişim süresi. Topluluk enerji maliyeti (TL), PSD Faz 5. |
 
-CDA her adımda kesişen tüm emirleri eşleştirdiği için eşleşme oranının 1'e yakın çıkması beklenir; asıl ayırt edici sonuçlar şebeke bağımlılığındaki azalma ve işlem başarı oranıdır.
+Ölçüm (sentetik, 10 ajan, 3 gün, yaz, seed 42–46, macOS arm64, Python 3.13.1): bütün haneler standartken her alış her satışı keser ve eşleşme oranı her adımda 1.0'dır; fiyat eşleşmeyi kısıtlamaz. Hanelerin %20'si ticaret tipi alınca oran 0.999 ± 0.001, en kötü adım 0.917; %30'da en kötü adım 0.617. Kışta (`trading_share` 0.2) en kötü adım 0.703. Bu koşulların hepsinde kriter 3 sağlanır. Tablolar README'nin "Davranış çeşitliliği" bölümünde. Asıl ayırt edici sonuçlar yine şebeke bağımlılığındaki azalma ve işlem başarı oranıdır.

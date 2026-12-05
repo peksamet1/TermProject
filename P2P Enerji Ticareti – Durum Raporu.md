@@ -1,17 +1,21 @@
 # P2P Enerji Ticareti – Durum Raporu
 
-Oct 16, 2026 · @Kutluay Talay
+Dec 5, 2026 · @Kutluay Talay
 
 Faz 1 bitti: tüm kod tek ve çalışan bir `main` dalında, 58 testin hepsi geçiyor. Sıradaki büyük iş Faz 3 (ZeroMQ iletişimi) ve paralelde Faz 2'nin kalanı; Kasım'daki M2 kilometre taşına yetişmeleri gerekiyor.
 
 **Güncelleme (22 Kasım 2026).** Faz 1–5 `main`'de. PR #9 performans testlerini ve `microgrid/metrics.py` KPI'larını getirdi. Faz 6 analizi `experiments/analyze.py`: 8 seed, yaz ve kış, dört duyarlılık grafiği, PSD 9.1 kanıt tablosu. Sentetik sonuçlar README'de. Aynı komut Ausgrid + İstanbul PVGIS profiliyle de koşar (`--profiles`). SoC'ye duyarlı strateji hâlâ opsiyonel. Windows'ta 50 düğüm tcp bilinen sınır; raporda `inproc` ile geçiliyor. Uzun tez metni Google Docs'ta kalır.
+
+**Güncelleme (5 Aralık 2026) — davranış çeşitliliği (`behaviors` dalı).** Haneler artık iki bağımsız eksende farklı davranabiliyor: tüketim tipi (`night_shift`, `home_office`, `ev_owner`, `low_usage`) ve ticaret tipi (`opportunist`, `cheap_seller`, `eager_buyer`, `bargain_buyer`, `night_seller`). Varsayılan kapalı; kapalıyken sonuçlar öncekiyle bit düzeyinde aynı. Kriter 3'ün ölçümü (CDA eşleşme oranı) ilk kez hesaplanıyor ve Faz 6 analizine üç yeni eksen eklendi (tüketim tipi oranı, ticaret tipi oranı, marj). Bütün tip parametreleri varsayım; tablolar ve sonuçlar README'nin "Davranış çeşitliliği" bölümünde. Kontrol: 393 test geçiyor, 6 yavaş test `pytest -m slow` ile ayrıca geçiyor.
+
+Final rapor için cümle (koşul: sentetik, 10 ajan, 3 gün, yaz, seed 42–46): "Varsayılan senaryoda fiyat eşleşmeyi kısıtlamıyor (eşleşme oranı 1.0). Hanelerin %20'si farklı ticaret davranışı gösterdiğinde eşleşme oranı 0.999'a, en kötü adımda 0.917'ye düşüyor. CDA'nın fiyat önceliği pahalı satanları dışarıda bırakıyor: hanelerin yarısı tip aldığında fırsatçı satıcı sunduğu 87.6 kWh'nin yalnızca 2.8 kWh'ini, gece satıcısı 146.6 kWh'nin 18.9 kWh'ini yerelde satabildi."
 
 ## Fazların durumu
 
 | Faz | Ne yapıyor | Lider | Durum |
 | --- | --- | --- | --- |
 | 1 | Gereksinimler, tek kod tabanı, ortak veri yapıları | Tüm ekip | Bitti |
-| 2 | Ajanlar ve enerji profilleri (Mesa) | Erol | Çekirdek ve veri hattı bitti; SoC'ye duyarlı strateji opsiyonel |
+| 2 | Ajanlar ve enerji profilleri (Mesa) | Erol | Çekirdek, veri hattı ve SoC'ye duyarlı pay/fiyat bitti; davranış çeşitliliği (tüketim ve ticaret tipleri) `behaviors` dalında |
 | 3 | Ajanlar arası mesajlaşma (ZeroMQ) | Kutluay | Bitti; açık not: Windows'ta 50 düğüm tcp (aşağıda) |
 | 4 | Alım-satım eşleştirmesi (CDA) | Yusuf | Bitti: `cda_zmq`, TRADE/NACK, grid fallback |
 | 5 | Batarya fiziği (SimPy) ve performans testleri | Erol + Kutluay | Bitti (PR #8 fizik, PR #9 performans) |
@@ -75,4 +79,12 @@ En büyük risk zaman: M2 için Faz 3 ve Faz 4'ün Kasım 2026'da bitmiş olmas�
 
   60 sn içinde tamamlanırsa sorun yalnızca yavaşlıktır; Windows için süre ya da `inproc` önerisi yazılır. Tamamlanmazsa Windows'a özgü bir engel vardır ve cevap `inproc` olur. O zamana kadar Windows'ta 30 düğümün üstünde `transport="inproc"` kullanılır. İlgili test (`test_large_mesh_is_lossless[50-tcp]`) yalnızca Windows'ta `xfail` olarak işaretli; sonuç gelince bu işaret de güncellenir. Faz 4'ü etkilemez: simülasyon varsayılan olarak 10 ajanla koşuyor.
 - ~~**Doğrulanmamış rakamlar:**~~ **Kapandı (25 Ekim 2026).** İletişim katmanının rakamları (50 düğüm, mesaj kaybı 0) artık repodaki `experiments/comm_scale.py` ile üretiliyor ve koşuluyla README ile Mimari 4.7'de yazılı. Prototipin adım süresi rakamları (\~5 / \~150 ms) ölçülenden yüksekti; ölçülen esas alındı. Mimari 4.7'deki CDA kopyaları ve SimPy iddiaları Faz 4 ve 5'te yeniden üretilecek; onlar hâlâ doğrulanmamış.
+- **Davranış çeşitliliğinin bulguları (5 Aralık 2026, sentetik, 10 ajan, 3 gün, seed 42–46).**
+  - Eşleşme oranı düşük değil: ticaret tipleri açıkken de her adım 0.5 eşiğinin üstünde (en kötü adım 0.617, `trading_share` 0.3). Jüri "CDA neden" diye sorarsa cevap: fiyat eşleşebilecek hacmi belirliyor (marj 0.75'te azalma %47.2 → %41.8, 1.0'da %0); CDA'nın sıralı eşleştirmesi yalnızca karışık tiplerde ve az bir hacim kaçırıyor.
+  - Spekülatif tipler kazanmıyor: gece satıcısı ve fırsatçı satıcı standart evden az tasarruf ediyor; kışın gece satıcısının tasarrufu 0.01 TL.
+  - Çeşitlilik bağımlılık azalmasını artırmadı (oran 0 → 0.5'te %47.2 → %44.7 ve %43.9); fark yaklaşık 1–2 sapma, beş seed'le eğilim söylenemez.
+  - Küçük örnek: 10 evde bazı tipler beş seed boyunca 1–2 kez atanıyor (`opportunist` 1, `night_seller` 2). Tip bazlı sıralama zayıf kanıt; gerekirse 30 ajanla bir kontrol koşusu yapılmalı (henüz yapılmadı).
+  - Bütün tip parametreleri varsayım; jüride kaynak sorulabilir. Kaynak bulunursa README'deki varsayımlar tablosuna yazılır.
+  - `night_shift`'in gece yükü standart evin ~1.57 katı, adındaki 1.75 değil: standart evin sabah zirvesi gece penceresinin son saatlerini de yüklüyor. Rakam değiştirilmedi, sebebi README'de.
+  - `web/index.html` davranış tiplerini içermiyor; tipler açık bir Python koşusuyla arayüz ayrışır. Ayrı karar (PR #10).
 - **Faz 4 için zaman aşımı payı:** 50 düğümde herkesin herkese istek attığı turda yanıt süresi p95 472 ms (5 tur), bağlantıların henüz kurulmadığı ilk turda 525 ms ve tur süresi 692 ms; varsayılan zaman aşımı 1 sn. Handler gerçek CDA doğrulaması yaptığında yeniden ölçülmeli.
