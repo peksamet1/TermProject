@@ -44,6 +44,10 @@ python -m experiments.perf_scale   # tüm simülasyon, 10/30/50 ajan -> results/
 python -m experiments.analyze      # Faz 6: seed, mevsim, duyarlılık -> results/analysis/
 ```
 
+Kurulumsuz tarayıcı simülatörü: `web/index.html`'i açın (ayrıntılar
+[web/README.md](web/README.md)). `tests/test_web.py` onu Node ile Python'a karşı
+sınar; Node yoksa bu testler atlanır.
+
 macOS / Linux'ta etkinleştirme `source .venv/bin/activate`, ortam değişkeni
 `SOLARA_TELEMETRY_MIXPANEL_ENABLE=False solara run app.py` biçimindedir. Solara
 varsayılan olarak kullanım istatistiğini dışarıya (Mixpanel) gönderir; bu
@@ -477,6 +481,20 @@ sayıldı (aynı koşul, seed 42–46).
   12:00 ve 20:00 adımları) 1e-12 göreli toleransla karşılaştırır; tam seri
   ayrıca bayt bayt karşılaştırılarak doğrulandı.
 
+## Web simülatörü
+
+`web/index.html` tek dosyalık, kurulumsuz bir tarayıcı simülatörüdür. Python
+modelini çağırmaz; kurallarını JavaScript'te yeniden uygular. 5 Aralık 2026'dan
+beri şunları içerir: davranış tipleri (oranla ya da ev başına elle), gece
+satıcısı, dakikalık batarya slotu, CDA eşleşme oranı ve tip faturaları.
+Ölçümün kaynağı değildir; rapordaki sayılar `experiments/` koşularından gelir.
+
+`tests/test_web.py` bir Python koşusunun izini (profiller, aktivasyon sırası,
+tipler) sayfanın motoruna verir ve her adımı, ardından `run_kpis`'i karşılaştırır
+(tolerans 1e-9). Rastgele sayı üreteçleri farklı olduğu için aynı seed iki
+tarafta farklı rakam verir: test kuralın aynı olduğunu kanıtlar, rakamın değil.
+Kapsam, ölçüm ve farklar: [web/README.md](web/README.md).
+
 ## CDA kuralları
 
 - Bid fiyatı >= ask fiyatı → match; clearing = midpoint.
@@ -791,6 +809,11 @@ SoC değil.
   satıcısının penceresi, yedeği ve fallback'i; tipler açıkken `cda_zmq` = `cda`;
   uyumlu hacim küçük kitaplarda, oran ≤ 1, tip faturalarının toplamı = topluluk
   maliyeti
+- `test_web.py` — `web/index.html` motoru Python'a karşı (Node gerekir, yoksa atlanır):
+  Python koşusunun izinin adım adım yeniden oynatılması (tipler kapalı/açık, gece
+  satıcısı, fiyat tipleri, marj, şebeke yedeği) ve `run_kpis` eşitliği; tüketim
+  eğrileri; tip tablolarının `config.py` ile aynılığı; atama ve elle seçim; sahte
+  DOM'la sayfanın duman testi
 
 İletişim testlerinde her bekleme bir son tarihe bağlı poll'dur; doğruluk hiçbir
 yerde "yeterince uzun" bir `sleep`'e bırakılmaz. Bozuk bir uygulama testi asmaz,
