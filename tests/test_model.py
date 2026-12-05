@@ -459,3 +459,29 @@ def test_panel_labels_only_non_standard_homes(panel):
     assert panel.types_text(STANDARD, STANDARD) == ""
     text = panel.types_text("home_office", "night_seller")
     assert "home office" in text and "night seller" in text
+
+
+def test_saved_analysis_shows_the_behavior_plots(panel, monkeypatch, tmp_path):
+    shown = []
+    monkeypatch.setattr(panel.solara, "Image", lambda path: shown.append(path.name))
+    monkeypatch.setattr(panel.solara, "Markdown", lambda text: shown.append(text))
+    for name in ("sensitivity_trading_share.png", "sensitivity_margin.png", "behavior_bills.png"):
+        (tmp_path / name).touch()
+
+    panel._sensitivity_images(tmp_path)
+
+    assert shown == [
+        "**Sensitivity**",
+        "Share with a trading type",
+        "sensitivity_trading_share.png",
+        "Standard trader margin",
+        "sensitivity_margin.png",
+        "**Bill per behavior type**",
+        "behavior_bills.png",
+    ]
+
+
+def test_saved_analysis_lists_every_sweep_plot(panel):
+    from experiments.analyze import SWEEPS
+
+    assert {name for name, _ in panel._SENSITIVITY} == {f"sensitivity_{sweep}.png" for sweep in SWEEPS}

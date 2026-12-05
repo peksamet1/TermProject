@@ -9,8 +9,9 @@ Two tabs:
   Does not open ZeroMQ sockets. Two sliders give a share of the homes a
   consumption or trading behavior type (``BehaviorConfig``); 0 is the
   standard run.
-- Saved analysis: the season comparison written by
-  ``python -m experiments.analyze``. The panel does not recompute it.
+- Saved analysis: the season comparison, the sensitivity plots and the
+  behavior bills written by ``python -m experiments.analyze``. The panel
+  does not recompute them; a plot that is missing is skipped.
 """
 
 from __future__ import annotations
@@ -47,7 +48,11 @@ _SENSITIVITY = (
     ("sensitivity_prosumer_share.png", "Prosumer share"),
     ("sensitivity_pv_kw.png", "PV capacity"),
     ("sensitivity_retail_tl.png", "Retail price"),
+    ("sensitivity_trading_share.png", "Share with a trading type"),
+    ("sensitivity_consumption_share.png", "Share with a consumption type"),
+    ("sensitivity_margin.png", "Standard trader margin"),
 )
+BEHAVIOR_BILLS = "behavior_bills.png"
 
 _GEN = "#e39b2b"
 _LOAD = "#3d7ec9"
@@ -632,6 +637,10 @@ def _sensitivity_images(directory: Path) -> None:
             shown = True
         solara.Markdown(title)
         solara.Image(path)
+    bills = directory / BEHAVIOR_BILLS
+    if bills.is_file():
+        solara.Markdown("**Bill per behavior type**")
+        solara.Image(bills)
 
 
 def _saved_source(title: str, summary: Path, directory: Path) -> None:
@@ -689,7 +698,12 @@ def AnalysisComparison(model: MicrogridModel):
         "- Summer starts on day 172 and winter on day 355, three days each. "
         "The synthetic bars are the mean of seeds 42–49. The whisker is the spread "
         "across those seeds. The Istanbul file uses the same seeds; its spread is zero "
-        "because the energy series comes from the file."
+        "because the energy series comes from the file.\n"
+        "- The behavior sweeps give a share of the homes a trading or consumption type. "
+        "Their second panel is the **CDA match rate**: local kWh divided by the volume "
+        "that could have matched in the book. The dashed line is the 0.5 threshold of "
+        "success criterion 3. **Bill per behavior type** is the mean bill of the homes "
+        "of each type at share 0.5."
     )
     if not ANALYSIS_SUMMARY.is_file() and not ISTANBUL_SUMMARY.is_file():
         solara.Markdown("No comparison file yet. Run `python -m experiments.analyze` first.")
