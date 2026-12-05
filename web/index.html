@@ -115,6 +115,7 @@ section.view { display: grid; gap: 16px; }
 .chip.buy { background: rgba(251,113,133,.12); color: var(--load); }
 .chip.future { background: rgba(167,139,250,.14); color: var(--batt); }
 .chip.now { background: rgba(251,191,36,.12); color: var(--sun); }
+.chip.type { background: rgba(167,139,250,.14); color: var(--batt); }
 label.f { display: grid; gap: 4px; font-size: 0.78rem; color: var(--muted); }
 label.f input:not([type="range"]):not([type="checkbox"]), label.f select, label.f textarea, table.edit input, table.edit select, textarea.paste {
   background: rgba(255,255,255,.03); border: 1px solid var(--line-2); border-radius: 9px; padding: 7px 9px; color: var(--ink); width: 100%; min-width: 0; }
@@ -171,6 +172,7 @@ svg.scene .t-val.sell { fill: var(--p2p); }
 svg.scene .t-val.buy { fill: var(--load); }
 svg.scene .t-hub { font-size: 10px; letter-spacing: .16em; fill: var(--muted); font-weight: 600; }
 svg.scene .t-hubv { font-size: 15px; fill: var(--ink); font-family: var(--font-mono); font-weight: 500; }
+svg.scene .t-type { font-size: 9.5px; fill: var(--batt); font-family: var(--font-mono); letter-spacing: .04em; }
 .house { cursor: pointer; transition: opacity .2s; }
 .house.off { opacity: .3; }
 .house.sel .node-bg { stroke: var(--ink); stroke-width: 2; }
@@ -285,6 +287,11 @@ details.more summary:hover { color: var(--ink); }
         <label class="f">Geri alım · ₺/kWh <output id="o-feed"></output><input type="range" id="m-feed" min="0" max="3" step="0.05"></label>
         <label class="f">Seed<input type="number" id="m-seed"></label>
       </div>
+      <hr>
+      <div class="group">
+        <label class="f">Tüketim tipi oranı <output id="o-cs"></output><input type="range" id="m-cs" min="0" max="1" step="0.1"></label>
+        <label class="f">Ticaret tipi oranı <output id="o-ts"></output><input type="range" id="m-ts" min="0" max="1" step="0.1"></label>
+      </div>
       <p class="note" id="m-note" style="margin-top:12px"></p>
     </aside>
 
@@ -310,6 +317,7 @@ details.more summary:hover { color: var(--ink); }
         <span><i class="dot" style="background:var(--load);color:var(--load)"></i>Alış</span>
         <span><i class="dot" style="background:var(--batt);color:var(--batt)"></i>Batarya halkası</span>
         <span><i class="dot" style="background:var(--grid);color:var(--grid)"></i>Şebeke</span>
+        <span><span class="mono" style="color:var(--batt)">EA·GS</span> Davranış tipi (ayrıntı için eve tıkla)</span>
       </div>
     </div>
     <div class="stats" id="ticker"></div>
@@ -360,6 +368,15 @@ details.more summary:hover { color: var(--ink); }
   <div class="card">
     <div class="card-h"><h3>Hane bazında fatura</h3><span class="spacer"></span><span class="note">Fatura = ödenen − alınan (₺). Negatif değer net kazançtır.</span></div>
     <div class="scroll-x"><table id="bills"></table></div>
+  </div>
+  <div class="card">
+    <div class="card-h"><h3>Tip başına ortalama fatura</h3><span class="spacer"></span><span class="note">O tipteki evlerin ortalaması (₺). Negatif değer net kazançtır.</span></div>
+    <div class="scroll-x" id="type-bills"></div>
+  </div>
+  <div class="card stack">
+    <h3>Bu sayfa hakkında</h3>
+    <p class="note">Bu sayfa Python modelinin (<span class="mono">microgrid/</span>) kurallarını JavaScript'te uygular: davranış tipleri ve gece satıcısı, sürekli çift taraflı açık artırma (CDA), dakika dakika batarya fiziği, şebeke yedeği ve ölçümler. ZeroMQ ve SimPy çalıştırmaz; Python'da ZeroMQ'lu pazar (<span class="mono">cda_zmq</span>) süreç içi CDA ile aynı sonucu verir.</p>
+    <p class="note">Rastgele sayı üreteci Python'dakinden farklıdır. Aynı seed burada başka rakamlar verir ve oranla atanan tipler başka evlere düşer. Kuralların aynı olduğu <span class="mono">tests/test_web.py</span> ile doğrulanır: bir Python koşusunun profilleri, aktivasyon sırası ve tipleri bu sayfanın motoruna verilir, her adım karşılaştırılır.</p>
   </div>
 </section>
 
@@ -439,8 +456,8 @@ details.more summary:hover { color: var(--ink); }
           <label class="f">Seed<input id="c-seed" type="number" value="42"></label>
           <label class="f">Geri alım (₺/kWh)<input id="c-feed" type="number" step="0.05" min="0" value="1.20"></label>
           <label class="f">Perakende (₺/kWh)<input id="c-retail" type="number" step="0.05" min="0" value="3.50"></label>
-          <label class="f">Satış marjı (0–1)<input id="c-sm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
-          <label class="f">Alış marjı (0–1)<input id="c-bm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
+          <label class="f">Satış marjı · standart evler (0–1)<input id="c-sm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
+          <label class="f">Alış marjı · standart evler (0–1)<input id="c-bm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
         </div>
         <div class="row" id="season-quick">
           <span class="note">Mevsim:</span>
@@ -673,7 +690,7 @@ function assignBehaviors(households, behavior, seed, csvIds) {
   const pick = (x, key) => { const v = x[key]; return v == null || v === AUTO ? null : String(v); };
   const cManual = households.map((x) => {
     const v = pick(x, "consumptionType");
-    if (v && !(v in CONSUMPTION_TYPES)) throw new Error(`${x.name}: unknown consumption type ${v}`);
+    if (v && !Object.hasOwn(CONSUMPTION_TYPES, v)) throw new Error(`${x.name}: unknown consumption type ${v}`);
     if (csvIds.has(x.id) && (v || cShare > 0)) { if (v && v !== STANDARD) warnings.push(`${x.name}: CSV profile, consumption type ${v} not applied`); return STANDARD; }
     return v;
   });
@@ -681,7 +698,7 @@ function assignBehaviors(households, behavior, seed, csvIds) {
   if (cShare > 0 && csvAuto) warnings.push(`${csvAuto} home(s) with a CSV profile stay standard on the consumption axis`);
   const tManual = households.map((x) => {
     const v = pick(x, "tradingType");
-    if (v && !(v in TRADING_TYPES)) throw new Error(`${x.name}: unknown trading type ${v}`);
+    if (v && !Object.hasOwn(TRADING_TYPES, v)) throw new Error(`${x.name}: unknown trading type ${v}`);
     if (v && !tradingTypeFits(v, x.type === "prosumer", x.type === "prosumer" && +x.battKwh > 0)) throw new Error(`${x.name}: trading type ${v} needs ${BATTERY_TRADING_TYPES.includes(v) ? "PV and a battery" : "PV"}`);
     return v;
   });
@@ -916,7 +933,39 @@ function kpis(run) {
 
 /* ================= Scenarios ================= */
 const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.5, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
-  batt: { maxChargeKw: 5, maxDischargeKw: 5, rte: 0.9, socMin: 0.1, socMax: 0.95, initSoc: 0.5, fade: 5e-5 } });
+  batt: { maxChargeKw: 5, maxDischargeKw: 5, rte: 0.9, socMin: 0.1, socMax: 0.95, initSoc: 0.5, fade: 5e-5 },
+  behavior: { consumptionShare: 0, tradingShare: 0 } });
+/* Shares outside [0, 1] or missing (older scenarios) become 0..1 / 0. */
+function normalizeBehavior(cfg) {
+  const b = cfg.behavior || {};
+  cfg.behavior = { consumptionShare: clamp(+b.consumptionShare || 0, 0, 1), tradingShare: clamp(+b.tradingShare || 0, 0, 1) };
+}
+/* A hand-picked type that is unknown or that the home cannot take (after its
+   kind or battery changed, or from an imported file) goes back to "auto".
+   Returns whether anything changed. */
+function fixTypes(x) {
+  let changed = false;
+  const c = x.consumptionType, t = x.tradingType;
+  if (c != null && c !== AUTO && !Object.hasOwn(CONSUMPTION_TYPES, c)) { x.consumptionType = AUTO; changed = true; }
+  if (t != null && t !== AUTO && !(Object.hasOwn(TRADING_TYPES, t) && tradingTypeFits(t, x.type === "prosumer", x.type === "prosumer" && +x.battKwh > 0))) { x.tradingType = AUTO; changed = true; }
+  return changed;
+}
+
+/* ================= Behavior labels ================= */
+const TYPE_LABELS = {
+  standard: ["Standart", ""], night_shift: ["Gece vardiyası", "GV"], home_office: ["Evden çalışan", "EÇ"], ev_owner: ["Elektrikli araç", "EA"], low_usage: ["Düşük tüketim", "DT"],
+  opportunist: ["Fırsatçı satıcı", "FS"], cheap_seller: ["Ucuz satıcı", "US"], eager_buyer: ["İstekli alıcı", "İA"], bargain_buyer: ["Pazarlıkçı alıcı", "PA"], night_seller: ["Gece satıcısı", "GS"],
+};
+const typeLabel = (n) => (TYPE_LABELS[n] || [n])[0];
+const ownTypes = (m) => [m.consumptionType, m.tradingType].filter((n) => n && n !== STANDARD);
+const typeCode = (m) => ownTypes(m).map((n) => TYPE_LABELS[n][1]).join("·");
+const typeText = (m) => ownTypes(m).map(typeLabel).join(", ");
+const hhmm = (hour) => String(Math.floor(hour)).padStart(2, "0") + ":" + String(Math.round((hour % 1) * 60)).padStart(2, "0");
+function typeOptions(axis, x) {
+  const names = axis === "consumption" ? Object.keys(CONSUMPTION_TYPES)
+    : Object.keys(TRADING_TYPES).filter((n) => tradingTypeFits(n, x.type === "prosumer", x.type === "prosumer" && +x.battKwh > 0));
+  return `<option value="${AUTO}">Otomatik</option>` + names.map((n) => `<option value="${n}">${esc(typeLabel(n))}</option>`).join("");
+}
 function genHouseholds(np, nc, pvPeak, batt, seed, startNo = 1, joinDay = 1) {
   const rng = makeRng((seed * 7919 + 17) >>> 0), out = [];
   for (let i = 0; i < np; i++) { const no = startNo + i; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Prosumer-" + no, type: "prosumer", pvKwp: +(pvPeak * rng.uniform(0.8, 1.2)).toFixed(2), loadScale: +rng.uniform(0.7, 1.3).toFixed(2), battKwh: batt, joinDay, active: true }); }
@@ -984,13 +1033,18 @@ function setStoreBadge(label) { $("#store-mode").textContent = "Kayıt: " + labe
 const S = { sc: null, runs: { cda: null, logging: null }, k: { cda: null, logging: null }, backend: "cda", t: 52, playing: false, speed: 12, sel: null, profileMap: null, exHour: "13" };
 function loadScenario(sc, { keepTime = false } = {}) {
   S.sc = clone(sc);
+  normalizeBehavior(S.sc.config);
+  const fixed = S.sc.households.filter(fixTypes).length;
+  if (fixed) toast(`${fixed} evin elle seçilen tipi bu eve uymadığı için otomatiğe alındı.`);
   S.profileMap = null;
   if (S.sc.profileCsv) { try { S.profileMap = parseProfileCsv(S.sc.profileCsv); } catch (e) { S.profileMap = null; } }
   fillEditor(); recompute(keepTime);
 }
 function recompute(keepTime = true) {
-  S.runs.cda = simulate(S.sc, "cda", S.profileMap);
-  S.runs.logging = simulate(S.sc, "logging", S.profileMap);
+  let cda, logging;
+  try { cda = simulate(S.sc, "cda", S.profileMap); logging = simulate(S.sc, "logging", S.profileMap); }
+  catch (e) { toast("Simülasyon çalışmadı: " + e.message); return; }
+  S.runs.cda = cda; S.runs.logging = logging;
   S.k.cda = kpis(S.runs.cda); S.k.logging = kpis(S.runs.logging);
   const T = S.runs.cda.T;
   if (!keepTime || S.t >= T) S.t = Math.min(T - 1, Math.round(S.runs.cda.spd * 13 / 24));
@@ -1047,7 +1101,9 @@ function buildScene(host) {
     const ag = r.agents[i];
     svgEl("path", { d: `M${x} ${y} L${cx} ${cy}`, class: "wire" }, lines);
     const part = svgEl("path", { d: `M${x} ${y} L${cx} ${cy}`, class: "part" }, parts);
-    const hg = svgEl("g", { transform: `translate(${x} ${y}) scale(${sc})`, class: "house", tabindex: 0, role: "button", "aria-label": ag.name }, svg);
+    const types = typeText(ag);
+    const hg = svgEl("g", { transform: `translate(${x} ${y}) scale(${sc})`, class: "house", tabindex: 0, role: "button", "aria-label": ag.name + (types ? ", " + types : "") }, svg);
+    svgEl("title", {}, hg).textContent = ag.name + (types ? " · " + types : "");
     const ringBg = ag.hasBatt ? svgEl("circle", { r: 29, class: "soc-bg" }, hg) : null;
     const ring = ag.hasBatt ? svgEl("circle", { r: 29, class: "soc", transform: "rotate(-90)", "stroke-dasharray": "0 999" }, hg) : null;
     void ringBg;
@@ -1056,6 +1112,7 @@ function buildScene(host) {
     if (ag.type === "prosumer") svgEl("circle", { r: 3.2, fill: "var(--sun)", class: "sun-core" }, hg);
     const lbl = svgEl("text", { y: 44, "text-anchor": "middle", class: "t-label" }, hg); lbl.textContent = ag.name;
     const val = svgEl("text", { y: 57, "text-anchor": "middle", class: "t-val" }, hg);
+    if (types) svgEl("text", { y: -34, "text-anchor": "middle", class: "t-type" }, hg).textContent = typeCode(ag);
     hg.addEventListener("click", () => selectHouse(i));
     hg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectHouse(i); } });
     houses.push({ hg, part, disc, ring, icon, val, x, y });
@@ -1176,15 +1233,29 @@ function renderDetail() {
   const r = run(), st = r.steps[S.t], host = $("#detail");
   if (S.sel == null) {
     const nS = st.orders.filter((o) => o.side === "sell").length, nB = st.orders.length - nS;
+    let imp = 0, cons = 0, viol = 0;
+    for (let k = 0; k <= S.t; k++) { imp += r.steps[k].imp; cons += r.steps[k].cons; viol += r.steps[k].viol; }
+    const tiles = [
+      ["Ort. P2P fiyatı", st.avgP != null ? fmt(st.avgP, 2) + " TL/kWh" : "–"],
+      ["Ort. batarya doluluğu", st.soc != null ? pct(st.soc, 0) : "–"],
+      ["Şebekeye satış", fmt(st.exp / r.h, 2) + " kW"],
+      ["Şimdiye kadar bağımlılık", cons > 0 ? pct(imp / cons) : "–"],
+      ["Bu adımda eşleşen / uyumlu", st.compat > 0 ? fmt(st.local, 2) + " / " + fmt(st.compat, 2) + " kWh" : "uyumlu emir yok"],
+      ["Şimdiye kadar kural ihlali", String(viol)],
+    ];
     host.innerHTML = `<div class="card-h"><h3>Bu an</h3></div><p class="note">${nS} ev satıyor, ${nB} ev alıyor, ${st.n} işlem eşleşti. Ayrıntı için bir eve tıkla.</p>
-      <div class="mini2"><div><span>Ort. P2P fiyatı</span><b>${st.avgP != null ? fmt(st.avgP, 2) + " TL/kWh" : "–"}</b></div><div><span>Ort. batarya doluluğu</span><b>${st.soc != null ? pct(st.soc, 0) : "–"}</b></div></div>`;
+      <div class="mini2">${tiles.map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join("")}</div>`;
     return;
   }
   const meta = r.agents[S.sel], a = st.ag[S.sel];
-  const head = `<div class="row"><h3>${esc(meta.name)}</h3><span class="chip">${meta.type === "prosumer" ? "Prosumer" : "Consumer"}</span>${meta.fromCsv ? '<span class="chip now">CSV profili</span>' : ""}<span class="spacer"></span><button class="iconbtn" type="button" id="desel" aria-label="Seçimi kaldır">✕</button></div>`;
+  const head = `<div class="row"><h3>${esc(meta.name)}</h3><span class="chip">${meta.type === "prosumer" ? "Prosumer" : "Consumer"}</span>${ownTypes(meta).map((n) => `<span class="chip type">${typeLabel(n)}</span>`).join("")}${meta.fromCsv ? '<span class="chip now">CSV profili</span>' : ""}<span class="spacer"></span><button class="iconbtn" type="button" id="desel" aria-label="Seçimi kaldır">✕</button></div>`;
+  const strat = strategyFor(meta.tradingType, S.sc.config), hour = (S.t % r.spd) * 24 / r.spd;
+  const typeRows = [["Tüketim tipi", typeLabel(meta.consumptionType)], ["Ticaret tipi", typeLabel(meta.tradingType)],
+    ["Marj satış / alış", fmt(strat.sell_margin, 2) + " / " + fmt(strat.buy_margin, 2) + (strat.soc_pricing && meta.hasBatt ? " · doluluğa göre" : " · sabit")]];
+  if (strat.window_start_hour !== strat.window_end_hour) typeRows.push(["Satış penceresi", `${hhmm(strat.window_start_hour)}–${hhmm(strat.window_end_hour)} · ask marjı ${fmt(strat.window_sell_margin, 2)} · yedek ${pct(strat.reserve_soc, 0)} · şu an ${inWindow(hour, strat.window_start_hour, strat.window_end_hour) ? "içinde" : "dışında"}`]);
   if (!a) { host.innerHTML = head + `<p class="note" style="margin-top:8px">Bu ev ${meta.joinDay}. günde topluluğa katılacak. O güne kadar pazarda yer almaz.</p>`; $("#desel").onclick = () => selectHouse(S.sel); return; }
   const chip = a.side === "sell" ? '<span class="chip sell">Satıyor</span>' : a.side === "buy" ? '<span class="chip buy">Alıyor</span>' : '<span class="chip">Boşta</span>';
-  const rows = [["Üretim", fmt(a.g, 3) + " kWh"], ["Tüketim", fmt(a.c, 3) + " kWh"], ["Net", fmt(a.net, 3) + " kWh"]];
+  const rows = [...typeRows, ["Üretim", fmt(a.g, 3) + " kWh"], ["Tüketim", fmt(a.c, 3) + " kWh"], ["Net", fmt(a.net, 3) + " kWh"]];
   if (meta.hasBatt) rows.push(["Adım başı doluluk s", fmt(a.s, 2)], ["Batarya planı", (a.flow >= 0 ? "şarj " : "deşarj ") + fmt(Math.abs(a.flow), 3) + " kWh"], ["Adım sonu SoC", pct(a.soc, 0)]);
   rows.push(["Pazara kalan", fmt(a.res, 3) + " kWh"], ["Teklif fiyatı", a.price != null ? fmt(a.price, 2) + " TL/kWh" : "–"], ["P2P ile", a.side === "sell" ? fmt(a.p2pSell, 3) + " kWh satıldı" : a.side === "buy" ? fmt(a.p2pBuy, 3) + " kWh alındı" : "–"], ["Şebekeyle", a.side === "sell" ? fmt(a.gridSell, 3) + " kWh satıldı" : a.side === "buy" ? fmt(a.gridBuy, 3) + " kWh alındı" : "–"], ["Toplam bakiye", fmt(a.cash, 2) + " TL"]);
   host.innerHTML = head + `<div style="margin-top:6px">${chip}</div><table style="margin-top:8px">${rows.map(([k, v]) => `<tr><td>${k}</td><td class="n num">${v}</td></tr>`).join("")}</table>`;
@@ -1204,12 +1275,29 @@ function renderResults() {
     ["Talep karşılama oranı", fmt(b.fill, 3), "yerel kWh / alış emri hacmi"],
     ["Yerel ticaret", fmt(b.local, 1) + " kWh", `${b.n.toLocaleString("tr-TR")} işlem · ort. ${fmt(b.avgP, 2)} TL/kWh`],
     ["Enerji dengesi", S.runs.cda.maxBalErr < 1e-9 ? "Tutarlı" : fmt(S.runs.cda.maxBalErr, 6) + " kWh", "en büyük adım hatası " + S.runs.cda.maxBalErr.toExponential(1) + " kWh"],
+    ["CDA eşleşme oranı", isFinite(b.matchRate) ? fmt(b.matchRate, 3) : "–", isFinite(b.matchRate) ? `eşleşen / uyumlu kWh · en kötü adım ${fmt(b.minStepMatchRate, 3)} · kriter 3 eşiği 0,5` : "uyumlu emir yok"],
+    ["İşlem başarısı", fmt(b.success, 3), "yerelde dolan emir hacmi / toplam emir hacmi"],
+    ["Kural ihlali", String(b.violations), `şebeke yedeği ${fmt(b.fbImp + b.fbExp, 3)} kWh · kapasite kaybı ${fmt(b.fadeLoss, 3)} kWh`],
   ];
   $("#kpis").innerHTML = tiles.map(([l, v, s]) => `<div class="kpi"><span class="l">${l}</span><span class="v">${v}</span><span class="s">${s}</span></div>`).join("");
   const rb = S.runs.cda, ra = S.runs.logging;
   const sums = rb.agents.map((m, i) => { let g = 0, c = 0; for (const st of rb.steps) { const x = st.ag[i]; if (x) { g += x.g; c += x.c; } } return { g, c }; });
-  $("#bills").innerHTML = `<thead><tr><th>Ev</th><th>Tür</th><th class="n">Üretim kWh</th><th class="n">Tüketim kWh</th><th class="n">Fatura pazarsız</th><th class="n">Fatura P2P</th><th class="n">Kazanç</th></tr></thead><tbody>` +
-    rb.agents.map((m, i) => { const fa = -ra.agents[i].cash, fb = -m.cash, gain = fa - fb; return `<tr><td>${esc(m.name)}${m.joinDay > 1 ? ` <span class="chip future">Gün ${m.joinDay}</span>` : ""}</td><td>${m.type === "prosumer" ? "Prosumer" + (m.hasBatt ? " + batarya" : "") : "Consumer"}</td><td class="n">${fmt(sums[i].g, 1)}</td><td class="n">${fmt(sums[i].c, 1)}</td><td class="n">${fmt(fa, 2)}</td><td class="n">${fmt(fb, 2)}</td><td class="n" style="color:${gain >= 0 ? "var(--p2p)" : "var(--load)"}">${gain >= 0 ? "+" : ""}${fmt(gain, 2)}</td></tr>`; }).join("") + "</tbody>";
+  $("#bills").innerHTML = `<thead><tr><th>Ev</th><th>Tür</th><th>Tüketim tipi</th><th>Ticaret tipi</th><th class="n">Üretim kWh</th><th class="n">Tüketim kWh</th><th class="n">Fatura pazarsız</th><th class="n">Fatura P2P</th><th class="n">Kazanç</th></tr></thead><tbody>` +
+    rb.agents.map((m, i) => { const fa = -ra.agents[i].cash, fb = -m.cash, gain = fa - fb; return `<tr><td>${esc(m.name)}${m.joinDay > 1 ? ` <span class="chip future">Gün ${m.joinDay}</span>` : ""}</td><td>${m.type === "prosumer" ? "Prosumer" + (m.hasBatt ? " + batarya" : "") : "Consumer"}</td><td>${typeLabel(m.consumptionType)}</td><td>${typeLabel(m.tradingType)}</td><td class="n">${fmt(sums[i].g, 1)}</td><td class="n">${fmt(sums[i].c, 1)}</td><td class="n">${fmt(fa, 2)}</td><td class="n">${fmt(fb, 2)}</td><td class="n" style="color:${gain >= 0 ? "var(--p2p)" : "var(--load)"}">${gain >= 0 ? "+" : ""}${fmt(gain, 2)}</td></tr>`; }).join("") + "</tbody>";
+  renderTypeBills(a, b, rb);
+}
+function renderTypeBills(a, b, rb) {
+  const host = $("#type-bills");
+  if (!rb.agents.some((m) => ownTypes(m).length)) { host.innerHTML = '<p class="note">Bütün evler standart. Model kartındaki oranlarla ya da Veri sekmesinde ev ev tip seçebilirsin.</p>'; return; }
+  const rows = [];
+  for (const [axis, title, key, types] of [["consumption", "Tüketim", "consumptionType", CONSUMPTION_TYPES], ["trading", "Ticaret", "tradingType", TRADING_TYPES]]) {
+    for (const name of Object.keys(types)) {
+      if (!Object.hasOwn(b.bills[axis], name)) continue;
+      const fa = a.bills[axis][name], fb = b.bills[axis][name], gain = fa - fb, n = rb.agents.filter((m) => m[key] === name).length;
+      rows.push(`<tr><td>${title}</td><td>${typeLabel(name)}</td><td class="n">${n}</td><td class="n">${fmt(fa, 2)}</td><td class="n">${fmt(fb, 2)}</td><td class="n" style="color:${gain >= 0 ? "var(--p2p)" : "var(--load)"}">${gain >= 0 ? "+" : ""}${fmt(gain, 2)}</td></tr>`);
+    }
+  }
+  host.innerHTML = `<table><thead><tr><th>Eksen</th><th>Tip</th><th class="n">Ev</th><th class="n">Fatura pazarsız</th><th class="n">Fatura P2P</th><th class="n">Kazanç</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
 /* ================= Render: data editor ================= */
@@ -1246,23 +1334,28 @@ function fillEditor() {
 }
 function renderHouseholds() {
   const hs = S.sc.households, tb = $("#hh");
-  tb.innerHTML = `<thead><tr><th>Kimlik</th><th>Ad</th><th>Tür</th><th>PV (kWp)</th><th>Tüketim ölçeği</th><th>Batarya (kWh)</th><th>Katılım günü</th><th>Aktif</th><th></th></tr></thead><tbody></tbody>`;
+  tb.innerHTML = `<thead><tr><th>Kimlik</th><th>Ad</th><th>Tür</th><th>PV (kWp)</th><th>Tüketim ölçeği</th><th>Batarya (kWh)</th><th>Tüketim tipi</th><th>Ticaret tipi</th><th>Katılım günü</th><th>Aktif</th><th></th></tr></thead><tbody></tbody>`;
   const body = tb.querySelector("tbody");
   hs.forEach((x, i) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td><input data-k="id" aria-label="Kimlik"></td><td><input data-k="name" aria-label="Ad"></td><td><select data-k="type" aria-label="Tür"><option value="prosumer">Prosumer</option><option value="consumer">Consumer</option></select></td>
       <td><input data-k="pvKwp" type="number" step="0.1" min="0" aria-label="PV"></td><td><input data-k="loadScale" type="number" step="0.05" min="0.05" aria-label="Tüketim ölçeği"></td><td><input data-k="battKwh" type="number" step="0.5" min="0" aria-label="Batarya"></td>
+      <td><select data-k="consumptionType" aria-label="Tüketim tipi">${typeOptions("consumption", x)}</select></td><td><select data-k="tradingType" aria-label="Ticaret tipi">${typeOptions("trading", x)}</select></td>
       <td><input data-k="joinDay" type="number" min="1" max="14" aria-label="Katılım günü"></td><td><input data-k="active" type="checkbox" aria-label="Aktif"></td><td><button class="iconbtn" type="button" aria-label="Evi sil">✕</button></td>`;
     for (const inp of tr.querySelectorAll("[data-k]")) {
       const k = inp.dataset.k;
-      if (inp.type === "checkbox") inp.checked = x.active !== false; else inp.value = x[k] ?? "";
+      const typed = k === "consumptionType" || k === "tradingType";
+      if (inp.type === "checkbox") inp.checked = x.active !== false; else if (typed) inp.value = x[k] || AUTO; else inp.value = x[k] ?? "";
       if ((k === "pvKwp" || k === "battKwh") && x.type === "consumer") inp.disabled = true;
       inp.id = `hh-${i}-${k}`;
       inp.addEventListener("change", () => {
         if (k === "active") x.active = inp.checked;
+        else if (typed) x[k] = inp.value;
         else if (k === "id" || k === "name" || k === "type") x[k] = inp.value.trim() || x[k];
         else { const v = parseFloat(inp.value); if (isFinite(v) && v >= 0) x[k] = k === "joinDay" ? Math.max(1, Math.round(v)) : v; else inp.value = x[k]; }
-        if (k === "type") { if (x.type === "consumer") { x.pvKwp = 0; x.battKwh = 0; } else { x.pvKwp = x.pvKwp || 5; x.battKwh = x.battKwh || 10; } renderHouseholds(); }
+        if (k === "type") { if (x.type === "consumer") { x.pvKwp = 0; x.battKwh = 0; } else { x.pvKwp = x.pvKwp || 5; x.battKwh = x.battKwh || 10; } }
+        if ((k === "type" || k === "battKwh") && fixTypes(x)) toast(`${x.name}: seçilen ticaret tipi bu eve uymuyor, otomatiğe alındı.`);
+        if (k === "type" || k === "battKwh") renderHouseholds();
         scheduleRecompute();
       });
     }
@@ -1296,8 +1389,8 @@ async function saveScenario(asNew) {
 }
 function scenarioJson() { const o = { name: S.sc.name, kind: S.sc.kind, note: S.sc.note || "", config: S.sc.config, households: S.sc.households }; if (S.sc.profileCsv) o.profileCsv = S.sc.profileCsv; return JSON.stringify(o, null, 2); }
 function resultsCsv() {
-  const r = S.runs.cda, ra = S.runs.logging, lines = ["step,day,time,generation_kwh,consumption_kwh,grid_import_kwh,grid_export_kwh,local_traded_kwh,trade_count,avg_trade_price,avg_soc,baseline_grid_import_kwh"];
-  for (const s of r.steps) { const lab = timeLabel(s.t).split(" · "); lines.push([s.t, lab[0].replace("Gün ", ""), lab[1], s.gen.toFixed(5), s.cons.toFixed(5), s.imp.toFixed(5), s.exp.toFixed(5), s.local.toFixed(5), s.n, s.avgP == null ? "" : s.avgP.toFixed(4), s.soc == null ? "" : s.soc.toFixed(4), ra.steps[s.t].imp.toFixed(5)].join(",")); }
+  const r = S.runs.cda, ra = S.runs.logging, lines = ["step,day,time,generation_kwh,consumption_kwh,grid_import_kwh,grid_export_kwh,local_traded_kwh,trade_count,avg_trade_price,avg_soc,baseline_grid_import_kwh,compatible_kwh"];
+  for (const s of r.steps) { const lab = timeLabel(s.t).split(" · "); lines.push([s.t, lab[0].replace("Gün ", ""), lab[1], s.gen.toFixed(5), s.cons.toFixed(5), s.imp.toFixed(5), s.exp.toFixed(5), s.local.toFixed(5), s.n, s.avgP == null ? "" : s.avgP.toFixed(4), s.soc == null ? "" : s.soc.toFixed(4), ra.steps[s.t].imp.toFixed(5), s.compat.toFixed(5)].join(",")); }
   return lines.join("\n");
 }
 let downloadsApi = null;
@@ -1312,7 +1405,8 @@ async function saveFile(filename, text, mime) {
 function importScenario(text) {
   let o; try { o = JSON.parse(text); } catch (e) { toast("JSON okunamadı: " + e.message); return; }
   if (!o || !Array.isArray(o.households) || !o.households.length) { toast("JSON'da en az bir ev içeren households listesi olmalı."); return; }
-  const hs = o.households.map((x, i) => ({ id: String(x.id || "H" + String(i + 1).padStart(2, "0")), name: String(x.name || "Ev-" + (i + 1)), type: x.type === "consumer" ? "consumer" : "prosumer", pvKwp: Math.max(0, +x.pvKwp || 0), loadScale: Math.max(0.05, +x.loadScale || 1), battKwh: Math.max(0, +x.battKwh || 0), joinDay: Math.max(1, Math.round(+x.joinDay || 1)), active: x.active !== false }));
+  const hs = o.households.map((x, i) => ({ id: String(x.id || "H" + String(i + 1).padStart(2, "0")), name: String(x.name || "Ev-" + (i + 1)), type: x.type === "consumer" ? "consumer" : "prosumer", pvKwp: Math.max(0, +x.pvKwp || 0), loadScale: Math.max(0.05, +x.loadScale || 1), battKwh: Math.max(0, +x.battKwh || 0), joinDay: Math.max(1, Math.round(+x.joinDay || 1)), active: x.active !== false,
+    consumptionType: x.consumptionType == null ? AUTO : String(x.consumptionType), tradingType: x.tradingType == null ? AUTO : String(x.tradingType) }));
   const cfg = Object.assign(DEFAULT_CONFIG(), o.config || {}); cfg.batt = Object.assign(DEFAULT_CONFIG().batt, (o.config || {}).batt || {});
   loadScenario({ name: String(o.name || "İçe aktarılan senaryo"), kind: o.kind === "gelecek" ? "gelecek" : "simdiki", note: String(o.note || ""), config: cfg, households: hs, profileCsv: typeof o.profileCsv === "string" ? o.profileCsv : undefined });
   toast("Senaryo yüklendi. Saklamak için kaydet.");
@@ -1336,12 +1430,16 @@ function syncParams() {
   set("np", h.np, h.np); set("nc", h.nc, h.nc); set("pv", h.pv, fmt(h.pv, 1)); set("bt", h.bt, h.bt);
   set("days", c.days, c.days); set("retail", c.retail, fmt(c.retail, 2)); set("feed", c.feedIn, fmt(c.feedIn, 2));
   $("#m-seed").value = c.seed;
+  set("cs", c.behavior.consumptionShare, pct(c.behavior.consumptionShare, 0)); set("ts", c.behavior.tradingShare, pct(c.behavior.tradingShare, 0));
   $$('.params input[type="range"]').forEach(paintRange);
   const known = ["172", "80", "264", "355"].includes(String(c.startDay));
   const sel = $("#m-season"), opt = sel.querySelector('option[value="custom"]');
   opt.hidden = known; opt.textContent = "Özel · " + dateLabel(c.startDay); sel.value = known ? String(c.startDay) : "custom";
   const fut = S.sc.households.filter((x) => (+x.joinDay || 1) > 1).length;
-  $("#m-note").textContent = fut ? `${fut} ev sonraki günlerde katılıyor. Ev sayısı, PV veya bataryayı değiştirmek evleri yeniden oluşturur.` : "Ev sayısı, PV veya bataryayı değiştirmek evleri yeniden oluşturur. Tek tek düzenleme için Veri sekmesi.";
+  const manual = S.sc.households.filter((x) => (x.consumptionType && x.consumptionType !== AUTO) || (x.tradingType && x.tradingType !== AUTO)).length;
+  $("#m-note").textContent = (fut ? `${fut} ev sonraki günlerde katılıyor. Ev sayısı, PV veya bataryayı değiştirmek evleri yeniden oluşturur.` : "Ev sayısı, PV veya bataryayı değiştirmek evleri yeniden oluşturur. Tek tek düzenleme için Veri sekmesi.")
+    + " Oranlar, tipi otomatik bırakılan uygun evlerin payıdır." + (manual ? ` ${manual} evin tipi elle seçildi.` : "")
+    + (S.runs.cda && S.runs.cda.warnings.length ? " CSV profili olan evlerde tüketim tipi uygulanmaz." : "");
 }
 function onHouseSlider() {
   const np = +$("#m-np").value, nc = +$("#m-nc").value;
@@ -1353,6 +1451,7 @@ function onConfigSlider() {
   const c = S.sc.config;
   c.days = +$("#m-days").value; c.retail = +$("#m-retail").value; c.feedIn = +$("#m-feed").value;
   const sd = $("#m-season").value; if (sd !== "custom") c.startDay = +sd;
+  c.behavior = { consumptionShare: +$("#m-cs").value, tradingShare: +$("#m-ts").value };
   const seed = parseInt($("#m-seed").value, 10); if (isFinite(seed)) c.seed = seed;
   if (c.retail <= c.feedIn) { c.feedIn = Math.max(0, +(c.retail - 0.1).toFixed(2)); toast("Geri alım fiyatı perakendenin altında kalmalı."); }
   fillConfigInputs(); recompute(true);
@@ -1367,9 +1466,9 @@ function wireParams() {
     el.addEventListener("input", () => { $("#o-" + id).textContent = id === "pv" ? fmt(+el.value, 1) : el.value; });
     el.addEventListener("change", onHouseSlider);
   }
-  for (const id of ["days", "retail", "feed"]) {
+  for (const id of ["days", "retail", "feed", "cs", "ts"]) {
     const el = $("#m-" + id);
-    el.addEventListener("input", () => { $("#o-" + id).textContent = id === "days" ? el.value : fmt(+el.value, 2); });
+    el.addEventListener("input", () => { $("#o-" + id).textContent = id === "days" ? el.value : id === "cs" || id === "ts" ? pct(+el.value, 0) : fmt(+el.value, 2); });
     el.addEventListener("change", onConfigSlider);
   }
   $("#m-season").addEventListener("change", onConfigSlider);

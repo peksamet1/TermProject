@@ -391,6 +391,7 @@ def test_hand_picked_types_are_kept_and_left_out_of_the_share(tmp_path):
         ("Prosumer-5", {"tradingType": "night_seller"}, "needs PV and a battery"),
         ("Prosumer-1", {"tradingType": "hoarder"}, "unknown trading type"),
         ("Prosumer-1", {"consumptionType": "gamer"}, "unknown consumption type"),
+        ("Prosumer-1", {"tradingType": "constructor"}, "unknown trading type"),  # not a table key
     ],
 )
 def test_a_hand_picked_type_the_home_cannot_take_is_an_error(name, fields, message, tmp_path):
@@ -557,3 +558,117 @@ def test_compatible_volume_matches_python(tmp_path):
     ]
     assert python[0] == 2.0  # the docstring example
     assert page == pytest.approx(python, abs=1e-12)
+
+
+# --- The page: a smoke test of the interface ------------------------------
+
+# Runs the page's whole script in Node with a stand-in DOM: every element,
+# property and method exists and does nothing, but ``innerHTML`` and
+# ``textContent`` keep what the page writes, so the test can read it back.
+# It finds render code that throws or shows the wrong thing; how the page
+# looks is checked in a browser.
+PAGE_RUNNER = r"""
+const fs = require("fs");
+const [page] = process.argv.slice(2);
+const html = fs.readFileSync(page, "utf8");
+const script = html.slice(html.indexOf("<script>") + "<script>".length, html.lastIndexOf("</script>"));
+function stub(name) {
+  const target = function () {};
+  return new Proxy(target, {
+    get(t, p) {
+      if (p === Symbol.iterator) return function* () {};
+      if (p === Symbol.toPrimitive) return () => "";
+      if (p === "then") return undefined;
+      if (!Object.hasOwn(t, p)) t[p] = stub(name + "." + String(p));
+      return t[p];
+    },
+    set(t, p, v) { t[p] = v; return true; },
+    apply() { return stub(name + "()"); },
+  });
+}
+const els = {};
+const document = {
+  querySelector: (s) => (els[s] ||= stub(s)),
+  querySelectorAll: () => [],
+  createElement: (tag) => stub(tag),
+  createElementNS: (ns, tag) => stub(tag),
+  addEventListener() {},
+  body: stub("body"),
+};
+const window = { addEventListener() {} };
+const exported = "S, loadScenario, recompute, seek, selectHouse, setBackend, renderResults, importScenario, PRESETS, TYPE_LABELS, CONSUMPTION_TYPES, TRADING_TYPES, AUTO";
+const app = new Function("document", "window", "location", "localStorage", "navigator", "requestAnimationFrame",
+  script + "\nreturn {" + exported + "};")(document, window, { hash: "" }, stub("localStorage"), stub("navigator"), () => 0);
+const text = (s) => { const v = els[s] && els[s].innerHTML; return typeof v === "string" ? v : ""; };
+const said = (s) => { const v = els[s] && els[s].textContent; return typeof v === "string" ? v : ""; };
+const out = {};
+try {
+  out.body = new Function("app", "text", "said", fs.readFileSync(0, "utf8"))(app, text, said);
+} catch (e) { out.error = String(e.stack || e); }
+process.stdout.write(JSON.stringify(out));
+process.exit(0);
+"""
+
+SMOKE = r"""
+const sc = JSON.parse(JSON.stringify(app.PRESETS[0]));
+sc.config.behavior = { consumptionShare: 0.5, tradingShare: 0.5 };
+sc.households[0].consumptionType = "ev_owner";
+sc.households[0].tradingType = "night_seller";
+sc.households[6].tradingType = "cheap_seller";  // a consumer cannot sell
+app.loadScenario(sc);
+const r = {};
+r.fixed = app.S.sc.households[6].tradingType;
+r.fixToast = said("#toast");
+r.note = said("#m-note");
+r.labels = Object.keys(app.TYPE_LABELS);
+r.types = [...Object.keys(app.CONSUMPTION_TYPES), ...Object.keys(app.TRADING_TYPES).filter((n) => n !== "standard")];
+app.seek(80);  // day 1, 20:00: inside the night seller's window
+r.now = text("#detail");
+app.selectHouse(0);
+r.detail = text("#detail");
+r.kpis = text("#kpis");
+r.bills = text("#bills");
+r.typeBills = text("#type-bills");
+r.houses = text("#hh");
+app.setBackend("logging");
+r.loggingDetail = text("#detail");
+// A run that throws keeps the last good one and says why.
+const before = app.S.runs.cda;
+app.S.sc.households[0].battKwh = 0;  // the hand-picked night seller loses its battery
+app.recompute(true);
+r.keptRun = app.S.runs.cda === before;
+r.errorToast = said("#toast");
+// Import: unknown types fall back to auto, shares are clipped.
+app.importScenario(JSON.stringify({ name: "x", config: { behavior: { consumptionShare: 3, tradingShare: -1 } },
+  households: [{ id: "H1", type: "prosumer", pvKwp: 5, battKwh: 10, tradingType: "constructor" }] }));
+r.imported = [app.S.sc.config.behavior, app.S.sc.households[0].tradingType];
+return r;
+"""
+
+
+def test_page_renders_behavior_types(tmp_path):
+    runner = tmp_path / "page.js"
+    runner.write_text(PAGE_RUNNER)
+    done = subprocess.run(
+        [NODE, str(runner), str(PAGE)], input=SMOKE,
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert "error" not in out, out.get("error")
+    r = out["body"]
+    assert sorted(r["labels"]) == sorted(r["types"])  # every type has a label
+    # The consumer's cheap seller went back to auto, and the page said so.
+    assert r["fixed"] == "auto" and "otomatiğe alındı" in r["fixToast"]
+    assert "1 evin tipi elle seçildi" in r["note"]
+    assert "Bu adımda eşleşen / uyumlu" in r["now"] and "Şimdiye kadar bağımlılık" in r["now"]
+    for shown in ("Elektrikli araç", "Gece satıcısı", "Satış penceresi", "18:00–23:00", "ask marjı 0,90", "şu an içinde"):
+        assert shown in r["detail"], shown
+    assert "Gece satıcısı" in r["loggingDetail"]
+    for shown in ("CDA eşleşme oranı", "kriter 3 eşiği 0,5", "İşlem başarısı", "Kural ihlali"):
+        assert shown in r["kpis"], shown
+    assert "Ticaret tipi" in r["bills"] and "Gece satıcısı" in r["bills"]
+    assert "Gece satıcısı" in r["typeBills"] and "Elektrikli araç" in r["typeBills"]
+    assert "Tüketim tipi" in r["houses"]
+    assert r["keptRun"] and "Simülasyon çalışmadı" in r["errorToast"]
+    assert r["imported"] == [{"consumptionShare": 1, "tradingShare": 0}, "auto"]
