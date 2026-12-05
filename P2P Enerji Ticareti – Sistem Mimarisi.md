@@ -192,7 +192,7 @@ microgrid/
 └── metrics.py          KPI hesapları (yeni)
 data/                   profil CSV'leri (yeni)
 experiments/            perf_scale.py (Faz 5), analyze.py (Faz 6)
-tests/
+tests/                  test_web.py: web/ motorunun Python'a karşı testi (istisna, aşağıda)
 run.py                  tek koşu, konsol özeti + grafik
 app.py                  SolaraViz geliştirme paneli, yalnızca cda/logging
 web/                    index.html, tek dosyalık tarayıcı simülatörü (istisna, aşağıda)
@@ -204,8 +204,10 @@ requirements.txt
 **İstisna: `web/`.** Ekip kararıyla (#10) yapıya sonradan eklendi. Kurulum gerektirmeyen, tek dosyalık bir tanıtım arayüzüdür. Python modelini çağırmaz; kuralları JavaScript'te yeniden uygular. Bu yüzden:
 
 - Ölçümün kaynağı değildir. Rapora giren her sayı `experiments/` altındaki Python koşularından gelir.
-- Python tarafında ajan veya piyasa kuralı değişirse (ör. Faz 6'daki doluluğa göre pay) `web/index.html` ayrıca güncellenmelidir. Aksi halde iki uygulama birbirinden ayrışır.
+- Python tarafında ajan veya piyasa kuralı değişirse (ör. Faz 6'daki doluluğa göre pay) `web/index.html` ayrıca güncellenmelidir. Aksi halde iki uygulama birbirinden ayrışır. 5 Aralık 2026'dan beri (`web-sync` dalı) sayfa davranış tipleri, gece satıcısı, dakikalık batarya slotu ve eşleşme oranı dahil güncel kuralları uygular. Ayrışmayı `tests/test_web.py` yakalar: bir Python koşusunun izini (profiller, aktivasyon sırası, tipler) sayfanın motoruna verip her adımı karşılaştırır, sayfadaki tip tablolarını `config.py` ile kıyaslar. Rastgele sayı üreteçleri farklı olduğu için aynı seed iki tarafta farklı rakam verir; test kuralın aynı olduğunu kanıtlar, rakamın değil. Ayrıntılar: `web/README.md`.
 - Üretime hazır arayüz değildir (PSD 5.2). Tek dış bağlantısı yazı tipleri için Google Fonts'tur; çevrimdışıyken sistem yazı tipine düşer.
+
+**İstisna: `tests/test_web.py`.** Web güncelleme planındaki kararla (5 Aralık 2026) `tests/` altına eklendi. Sayfanın motorunu Node ile çalıştırır; Node kurulu değilse atlanır ve Python test takımı etkilenmez. Python koduna dokunmaz, yalnızca okur.
 
 | Kategori | Araç (PSD Tablo 1) | Not |
 | --- | --- | --- |
@@ -217,7 +219,7 @@ requirements.txt
 | Görselleştirme | Matplotlib, Plotly | ikisi de `requirements.txt`'te |
 | Sürüm kontrolü | Git, GitHub | `peksamet1/TermProject` |
 | Dokümantasyon | Google Drive, Google Docs |  |
-| Test | pytest | 393 test + 6 yavaş test (`pytest -m slow`); 5 Aralık 2026, `behaviors` dalı, Python 3.13.1 |
+| Test | pytest | 433 test + 6 yavaş test (`pytest -m slow`); 5 Aralık 2026, `web-sync` dalı, Python 3.13.1. `tests/test_web.py` ayrıca Node ister (v24.7.0 ile koşuldu) |
 
 ## 8. Başarı metrikleri
 
