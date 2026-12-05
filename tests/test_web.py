@@ -51,7 +51,7 @@ TOL = 1e-9
 # JSON out; a thrown error comes back as {"error": message}.
 ENGINE_NAMES = (
     "simulate", "assignBehaviors", "CONSUMPTION_TYPES", "TRADING_TYPES",
-    "SELLER_TRADING_TYPES", "BATTERY_TRADING_TYPES", "BEHAVIOR_WEIGHTS",
+    "SELLER_TRADING_TYPES", "BATTERY_TRADING_TYPES", "BEHAVIOR_WEIGHTS", "loadSeries",
 )
 RUNNER = r"""
 const fs = require("fs");
@@ -365,3 +365,41 @@ def test_csv_homes_stay_standard_on_the_consumption_axis(tmp_path):
     assert any("ev_owner not applied" in w for w in out["warnings"])
     # H2 was picked by hand, so only H1 counts as a CSV home left to the share.
     assert any("1 home(s) with a CSV profile" in w for w in out["warnings"])
+
+
+# --- Consumption types: the load curve -------------------------------------
+
+LOAD = """
+const cfg = { stepsPerDay: 96 };
+const b = engine.CONSUMPTION_TYPES[input.type];
+return Array.from(engine.loadSeries(input.scale, cfg, input.counting ? counter : null, input.T, b, input.noise));
+"""
+# A stand-in generator that counts the noise draws and returns no noise.
+COUNTER = "const draws = { n: 0 }; const counter = { normal: () => { draws.n += 1; return 0; } };"
+
+
+@pytest.mark.parametrize("consumption_type", CONSUMPTION_TYPES)
+def test_load_curve_of_each_consumption_type_matches_python(consumption_type, tmp_path):
+    """Noise off, two days: the page's curve against the profile the model
+    itself builds for that type (model._make_consumption_profile)."""
+    config = SimulationConfig(num_prosumers=0, num_consumers=1)
+    with MicrogridModel(config=config) as model:
+        profile = model._make_consumption_profile(0, consumption_type)
+    profile.noise_sigma_kw = 0.0  # this profile only; the model is not used again
+    behavior = config.behavior.consumption_types[consumption_type]
+    steps = 2 * config.steps_per_day
+    python = [profile.energy_at(t) for t in range(steps)]
+    page = _engine(
+        LOAD, tmp_path, type=consumption_type, scale=profile.scale / behavior.scale,
+        T=steps, noise=0, counting=False,
+    )["value"]
+    assert page == pytest.approx(python, abs=1e-12, rel=1e-12)
+
+
+@pytest.mark.parametrize("consumption_type", CONSUMPTION_TYPES)
+def test_load_curve_draws_one_noise_sample_per_step(consumption_type, tmp_path):
+    """As energy_at: one draw per step for every type, so a type never shifts
+    the household's later random numbers."""
+    body = COUNTER + LOAD.replace("return Array.from(", "Array.from(") + "return draws.n;"
+    out = _engine(body, tmp_path, type=consumption_type, scale=1.0, T=96, noise=0.02, counting=True)
+    assert out["value"] == 96

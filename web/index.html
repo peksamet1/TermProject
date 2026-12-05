@@ -536,12 +536,31 @@ function solarSeries(kwp, cfg, rng, T) {
   return out;
 }
 const gauss = (x, m, s) => Math.exp(-((x - m) ** 2) / (2 * s * s));
-function loadSeries(scale, cfg, rng, T) {
+const MORNING_PEAK_KW = 0.3, EVENING_PEAK_KW = 0.52;
+/* in_window of config.py: [start, end), start > end wraps past midnight,
+   start == end is no window. */
+function inWindow(hour, start, end) {
+  if (start === end) return false;
+  return start < end ? start <= hour && hour < end : hour >= start || hour < end;
+}
+/* Port of ConsumptionProfile.energy_at, wired as model._make_consumption_profile:
+   the home's own scale times the type's scale, peak factors on the morning and
+   evening peaks, a window that multiplies the household load, and an extra
+   peak (not scaled with the home) whose distance wraps around midnight.
+   Exactly one noise draw per step whatever the type, as in Python. b is a
+   CONSUMPTION_TYPES entry (standard when omitted); noiseKw 0 draws nothing. */
+function loadSeries(scale, cfg, rng, T, b = CONSUMPTION_TYPES[STANDARD], noiseKw = 0.02) {
   const spd = cfg.stepsPerDay, h = 24 / spd, out = new Float64Array(T);
+  const k = scale * b.scale, morning = MORNING_PEAK_KW * b.morning_peak_factor, evening = EVENING_PEAK_KW * b.evening_peak_factor;
   for (let t = 0; t < T; t++) {
     const hour = (t % spd) * h;
-    let kw = (0.12 + 0.3 * gauss(hour, 7.5, 1.5) + 0.52 * gauss(hour, 20, 2)) * scale;
-    kw = Math.max(0, kw + rng.normal(0, 0.02));
+    let kw = (0.12 + morning * gauss(hour, 7.5, 1.5) + evening * gauss(hour, 20, 2)) * k;
+    if (inWindow(hour, b.window_start_hour, b.window_end_hour)) kw *= b.window_factor;
+    if (b.extra_peak_kw > 0) {
+      let d = Math.abs(hour - b.extra_peak_hour); d = Math.min(d, 24 - d);
+      kw += b.extra_peak_kw * gauss(d, 0, b.extra_peak_sigma_hours);
+    }
+    if (noiseKw > 0) kw = Math.max(0, kw + rng.normal(0, noiseKw));
     out[t] = kw * h;
   }
   return out;
@@ -721,7 +740,7 @@ function simulate(sc, backend, profileMap, trace) {
       for (let t = 0; t < T; t++) { const k = t % prof.pv.length; gen[t] = x.type === "prosumer" ? prof.pv[k] * h : 0; load[t] = prof.load[k] * h; }
     } else {
       gen = x.type === "prosumer" ? solarSeries(+x.pvKwp || 0, cfg, rng, T) : new Float64Array(T);
-      load = loadSeries(Math.max(0.01, +x.loadScale || 1), cfg, rng, T);
+      load = loadSeries(Math.max(0.01, +x.loadScale || 1), cfg, rng, T, CONSUMPTION_TYPES[behaviors.consumption[i]]);
     }
     const battery = x.type === "prosumer" && +x.battKwh > 0 ? new Battery(+x.battKwh, cfg.batt, h) : null;
     return { idx: i, id: x.id, name: x.name, type: x.type, joinDay: Math.max(1, +x.joinDay || 1), gen, load, battery, cash: 0, fromCsv,
