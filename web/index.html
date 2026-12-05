@@ -694,6 +694,38 @@ function assignBehaviors(households, behavior, seed, csvIds) {
   return { consumption, trading, warnings };
 }
 
+/* A home's trading parameters, as model._make_strategy. The standard type's
+   margins are the community margins of the scenario (Veri: Satış / Alış
+   marjı), as a margin sweep sets types[STANDARD] in experiments/perf_scale.py. */
+function strategyFor(type, cfg) {
+  return type === STANDARD ? { ...TRADING_TYPES[STANDARD], sell_margin: cfg.sellMargin, buy_margin: cfg.buyMargin } : TRADING_TYPES[type];
+}
+
+/* Port of TradingStrategy.battery_target. s is the start-of-step fullness
+   (null without a usable battery). With a sell window (night_seller): inside
+   it the battery is asked for what it holds above reserve_soc, after the
+   discharge loss, whatever the net; outside it a surplus is stored whole.
+   Otherwise the SoC share: (1 - s) x surplus is stored, s x deficit drawn. */
+function batteryTarget(st, net, s, hour, battery) {
+  if (st.window_start_hour !== st.window_end_hour && s != null) {
+    if (inWindow(hour, st.window_start_hour, st.window_end_hour)) return -Math.max(0, (battery.soc - st.reserve_soc) * battery.capacity * battery.eta);
+    if (net > 0) return net;
+  }
+  if (s == null || net === 0) return net;
+  return net > 0 ? (1 - s) * net : -s * Math.abs(net);
+}
+
+/* Port of TradingStrategy.make_order: side and price, or null for dust. Inside
+   a sell window the ask is fixed at window_sell_margin; soc_pricing false
+   keeps both margins fixed whatever the battery holds. */
+function orderFor(st, res, s, hour, cfg, band) {
+  const level = st.soc_pricing ? s : null;
+  if (res >= cfg.minOrder && inWindow(hour, st.window_start_hour, st.window_end_hour)) return { side: "sell", price: cfg.feedIn + st.window_sell_margin * band };
+  if (res >= cfg.minOrder) return { side: "sell", price: cfg.feedIn + st.sell_margin * (level == null ? 1 : 1 - level) * band };
+  if (res <= -cfg.minOrder) return { side: "buy", price: cfg.retail - st.buy_margin * (level == null ? 1 : level) * band };
+  return null;
+}
+
 /* SimPy slot (port of microgrid/physics.py): the plan is applied minute by
    minute. What is left is spread over the minutes left, fade follows every
    minute, and a minute outside the SoC window or above the power limit counts
@@ -744,13 +776,13 @@ function simulate(sc, backend, profileMap, trace) {
     }
     const battery = x.type === "prosumer" && +x.battKwh > 0 ? new Battery(+x.battKwh, cfg.batt, h) : null;
     return { idx: i, id: x.id, name: x.name, type: x.type, joinDay: Math.max(1, +x.joinDay || 1), gen, load, battery, cash: 0, fromCsv,
-      consumptionType: behaviors.consumption[i], tradingType: behaviors.trading[i] };
+      consumptionType: behaviors.consumption[i], tradingType: behaviors.trading[i], strat: strategyFor(behaviors.trading[i], cfg) };
   });
   const orderRng = makeRng(cfg.seed >>> 0);
   const steps = new Array(T);
   let maxBalErr = 0, fadeLossTotal = 0, violTotal = 0;
   for (let t = 0; t < T; t++) {
-    const day = Math.floor(t / spd) + 1;
+    const day = Math.floor(t / spd) + 1, hour = (t % spd) * h;
     const live = agents.filter((a) => day >= a.joinDay);
     if (trace) {
       const pos = new Map(trace.order[t].map((idx, k) => [idx, k]));
@@ -767,13 +799,12 @@ function simulate(sc, backend, profileMap, trace) {
       if (a.battery) {
         const span = a.battery.socMax - a.battery.socMin;
         s = span > 0 ? clamp((a.battery.soc - a.battery.socMin) / span, 0, 1) : null;
-        target = s == null || net === 0 ? net : net > 0 ? (1 - s) * net : -s * Math.abs(net);
+        target = batteryTarget(a.strat, net, s, hour, a.battery);
         if (target > 0) { flow = a.battery.planCharge(target); net -= flow; }
         else if (target < 0) { const d = a.battery.planDischarge(-target); flow = -d; net += d; }
       }
-      const res = net; let side = null, price = null;
-      if (res >= cfg.minOrder) { side = "sell"; price = cfg.feedIn + cfg.sellMargin * (s == null ? 1 : 1 - s) * band; }
-      else if (res <= -cfg.minOrder) { side = "buy"; price = cfg.retail - cfg.buyMargin * (s == null ? 1 : s) * band; }
+      const res = net, order = orderFor(a.strat, res, s, hour, cfg, band);
+      const side = order ? order.side : null, price = order ? order.price : null;
       ag[a.idx] = { g, c, net: rawNet, s, target, flow, res, side, price, socStart, soc: socStart, cashBefore: a.cash };
       if (side) {
         const o = { a: a.idx, side, q: Math.abs(res), p: price, rem: Math.abs(res), arr: arrival++ };

@@ -86,7 +86,9 @@ def _scenario(config: SimulationConfig, agents: list) -> dict:
     """The page's scenario for the same community: households in the
     Python creation order, so index i is the i-th agent by unique_id. PV size
     and load scale matter only without a trace."""
-    battery, tariff, strategy = config.battery, config.tariff, agents[0].strategy
+    battery, tariff = config.battery, config.tariff
+    # The standard type's margins are the page's community margins.
+    standard = config.behavior.trading_types[STANDARD]
     return {
         "config": {
             "days": config.num_days,
@@ -95,9 +97,9 @@ def _scenario(config: SimulationConfig, agents: list) -> dict:
             "stepsPerDay": config.steps_per_day,
             "feedIn": tariff.feed_in_tl_per_kwh,
             "retail": tariff.retail_tl_per_kwh,
-            "sellMargin": strategy.sell_margin,
-            "buyMargin": strategy.buy_margin,
-            "minOrder": strategy.min_order_kwh,
+            "sellMargin": standard.sell_margin,
+            "buyMargin": standard.buy_margin,
+            "minOrder": agents[0].strategy.min_order_kwh,
             "batt": {
                 "maxChargeKw": battery.max_charge_kw,
                 "maxDischargeKw": battery.max_discharge_kw,
@@ -403,3 +405,70 @@ def test_load_curve_draws_one_noise_sample_per_step(consumption_type, tmp_path):
     body = COUNTER + LOAD.replace("return Array.from(", "Array.from(") + "return draws.n;"
     out = _engine(body, tmp_path, type=consumption_type, scale=1.0, T=96, noise=0.02, counting=True)
     assert out["value"] == 96
+
+
+# --- Trading types: per-home strategy and the night seller ----------------
+
+
+def _typed(backend: str = "cda", seed: int = 42, **behavior) -> SimulationConfig:
+    return SimulationConfig(
+        market_backend=backend, seed=seed, num_days=2, behavior=BehaviorConfig(**behavior)
+    )
+
+
+@pytest.mark.parametrize(
+    ("backend", "seed"), [("cda", 42), ("cda", 43), ("logging", 42)],
+)
+def test_page_engine_replays_a_run_with_behavior_types(backend, seed, tmp_path):
+    config = _typed(backend, seed, consumption_share=0.5, trading_share=0.5)
+    scenario, trace, _ = _python_run(config)
+    assert {t for _, t in trace["types"]} - {STANDARD}  # types are on
+    _assert_replays(config, tmp_path)
+
+
+def test_page_engine_replays_night_sellers(tmp_path):
+    """Every prosumer a night seller: inside 18-23 they sell from storage at
+    the fixed window ask, outside it they store their whole surplus."""
+    config = _typed(trading_share=1.0, trading_weights={"night_seller": 1.0})
+    steps = _assert_replays(config, tmp_path)
+    window = config.behavior.trading_types["night_seller"]
+    tariff = config.tariff
+    ask = tariff.feed_in_tl_per_kwh + window.window_sell_margin * (
+        tariff.retail_tl_per_kwh - tariff.feed_in_tl_per_kwh
+    )
+    window_asks = [
+        o for t, step in enumerate(steps) for o in step["orders"]
+        if o[1] == "sell" and 18 <= (t % 96) / 4 < 23
+    ]
+    assert window_asks and all(o[3] == pytest.approx(ask) for o in window_asks)
+
+
+def test_page_engine_replays_price_types_that_miss_each_other(tmp_path):
+    """Opportunists, cheap sellers and bargain buyers: some books hold bids
+    and asks that do not cross, so price priority decides the outcome."""
+    config = _typed(
+        trading_share=1.0,
+        trading_weights={"opportunist": 1.0, "cheap_seller": 1.0, "bargain_buyer": 1.0},
+    )
+    steps = _assert_replays(config, tmp_path)
+    missed = [
+        step for step in steps
+        if {o[1] for o in step["orders"]} == {"buy", "sell"}
+        and step["local"] < min(
+            sum(o[2] for o in step["orders"] if o[1] == side) for side in ("buy", "sell")
+        ) - 1e-9
+    ]
+    assert missed  # the price did bind somewhere
+
+
+def test_page_engine_replays_a_wider_standard_margin(tmp_path):
+    """The margin axis of the analysis: the standard type at 0.75. On the
+    page that is the community margin of the scenario."""
+    config = _typed()
+    standard = config.behavior.trading_types[STANDARD]
+    config.behavior.trading_types[STANDARD] = dataclasses.replace(
+        standard, sell_margin=0.75, buy_margin=0.75
+    )
+    scenario, _, _ = _python_run(config)
+    assert scenario["config"]["sellMargin"] == 0.75
+    _assert_replays(config, tmp_path)
