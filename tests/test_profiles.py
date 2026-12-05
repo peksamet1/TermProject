@@ -1,7 +1,10 @@
+import math
+
 import numpy as np
 import pytest
 
-from microgrid.profiles.consumption import ConsumptionProfile
+from microgrid.config import CONSUMPTION_TYPES, BehaviorConfig
+from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
 from microgrid.profiles.solar import SolarProfile
 
 STEP_HOURS = 0.25
@@ -148,3 +151,125 @@ def test_invalid_params_rejected(rng):
         make_solar(rng, start_day_of_year=0)
     with pytest.raises(ValueError):
         make_consumption(rng, scale=0.0)
+
+
+# --- Consumption behavior types -------------------------------------------
+
+
+def typed_consumption(rng, name: str, **overrides) -> ConsumptionProfile:
+    """Profile of one consumption type, mapped as MicrogridModel maps it."""
+    b = BehaviorConfig().consumption_types[name]
+    params = dict(
+        scale=b.scale,
+        morning_peak_kw=MORNING_PEAK_KW * b.morning_peak_factor,
+        evening_peak_kw=EVENING_PEAK_KW * b.evening_peak_factor,
+        window_start_hour=b.window_start_hour,
+        window_end_hour=b.window_end_hour,
+        window_factor=b.window_factor,
+        extra_peak_kw=b.extra_peak_kw,
+        extra_peak_hour=b.extra_peak_hour,
+        extra_peak_sigma_hours=b.extra_peak_sigma_hours,
+    )
+    params.update(overrides)
+    return make_consumption(rng, **params)
+
+
+def series(profile) -> list[float]:
+    return [profile.energy_at(s) for s in range(STEPS_PER_DAY)]
+
+
+def hours() -> list[float]:
+    return [s * STEP_HOURS for s in range(STEPS_PER_DAY)]
+
+
+def window_sum(values, start: float, end: float) -> float:
+    inside = (lambda h: h >= start or h < end) if start > end else (lambda h: start <= h < end)
+    return sum(v for v, h in zip(values, hours()) if inside(h))
+
+
+def test_standard_type_is_the_default_profile_bit_for_bit():
+    """Noise on: the standard type also draws the same noise samples."""
+    default = make_consumption(np.random.default_rng(5), noise_sigma_kw=0.02, scale=1.1)
+    standard = typed_consumption(
+        np.random.default_rng(5), "standard", noise_sigma_kw=0.02, scale=1.1
+    )
+    assert series(standard) == series(default)
+
+
+def test_window_multiplies_the_load_and_wraps_past_midnight(rng):
+    plain = series(make_consumption(rng, morning_peak_kw=0.0))
+    night = series(
+        make_consumption(
+            rng, morning_peak_kw=0.0, window_start_hour=22.0, window_end_hour=6.0, window_factor=1.75
+        )
+    )
+    for h, p, n in zip(hours(), plain, night):
+        in_window = h >= 22.0 or h < 6.0
+        assert n == pytest.approx(1.75 * p if in_window else p, rel=1e-12), h
+    assert window_sum(night, 22, 6) == pytest.approx(1.75 * window_sum(plain, 22, 6))
+
+
+def test_night_shift_loads_the_night_and_skips_the_morning_peak(rng):
+    standard = series(make_consumption(rng))
+    no_morning = series(make_consumption(rng, morning_peak_kw=0.0))
+    night = series(typed_consumption(rng, "night_shift"))
+    # Exactly 1.75x a home without the morning peak. Against the standard
+    # home it is less (~1.57x): the 07:30 peak (sigma 1.5 h) still loads
+    # 04:00-06:00, and the night shift worker drops it.
+    assert window_sum(night, 22, 6) == pytest.approx(1.75 * window_sum(no_morning, 22, 6))
+    assert window_sum(night, 22, 6) > 1.5 * window_sum(standard, 22, 6)
+    assert night[30] < standard[30]  # 07:30, asleep
+
+
+def test_home_office_raises_the_office_hours_load(rng):
+    standard = series(make_consumption(rng))
+    office = series(typed_consumption(rng, "home_office"))
+    assert window_sum(office, 9, 17) == pytest.approx(1.5 * window_sum(standard, 9, 17))
+    assert window_sum(office, 17, 9) == pytest.approx(window_sum(standard, 17, 9))
+
+
+def test_ev_owner_adds_the_charging_peak(rng):
+    standard = sum(series(make_consumption(rng)))
+    ev = sum(series(typed_consumption(rng, "ev_owner")))
+    # Integral of 1.5 kW x Gaussian(sigma 1 h) over the day: 1.5 x sqrt(2 pi).
+    assert ev - standard == pytest.approx(1.5 * math.sqrt(2 * math.pi), rel=1e-3)
+    assert series(typed_consumption(rng, "ev_owner"))[86] > series(make_consumption(rng))[86]
+
+
+def test_low_usage_is_below_standard(rng):
+    standard = sum(series(make_consumption(rng)))
+    low = sum(series(typed_consumption(rng, "low_usage")))
+    assert low < 0.6 * standard
+
+
+class CountingRng:
+    """Counts normal() draws; returns 0 so values stay deterministic."""
+
+    def __init__(self) -> None:
+        self.draws = 0
+
+    def normal(self, loc, scale):
+        self.draws += 1
+        return 0.0
+
+
+@pytest.mark.parametrize("name", CONSUMPTION_TYPES)
+def test_every_type_draws_one_noise_sample_per_call(name):
+    counter = CountingRng()
+    profile = typed_consumption(counter, name, noise_sigma_kw=0.02)
+    for step in range(2 * STEPS_PER_DAY):
+        profile.energy_at(step)
+    assert counter.draws == 2 * STEPS_PER_DAY
+
+
+def test_invalid_behavior_params_rejected(rng):
+    with pytest.raises(ValueError):
+        make_consumption(rng, window_start_hour=24.0)
+    with pytest.raises(ValueError):
+        make_consumption(rng, extra_peak_hour=-1.0)
+    with pytest.raises(ValueError):
+        make_consumption(rng, window_factor=-0.5)
+    with pytest.raises(ValueError):
+        make_consumption(rng, extra_peak_kw=-1.0)
+    with pytest.raises(ValueError):
+        make_consumption(rng, extra_peak_sigma_hours=0.0)

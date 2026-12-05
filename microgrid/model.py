@@ -5,29 +5,139 @@ Notes:
 - ``shuffle_do("step")`` supplies CDA time priority.
 - Default market is ``CDAMarket``. Use ``market_backend="logging"`` for the
   no-P2P baseline. Wire JSON for orders/trades is in ``microgrid.comm.protocol``.
+- Behavior types (``BehaviorConfig``) are assigned once, before the agents
+  exist, from their own seeded generator: drawing them from ``model.rng``
+  would shift every later profile draw and change the results of a run that
+  uses no behavior types at all.
 """
 
 from __future__ import annotations
 
 import math
 import threading
+import warnings
+from collections.abc import Sequence
 
+import numpy as np
 from mesa import DataCollector, Model
 
 from microgrid.agents.battery import Battery
 from microgrid.agents.household import ConsumerAgent, HouseholdAgent, ProsumerAgent
 from microgrid.agents.strategy import TradingStrategy
-from microgrid.config import SimulationConfig
+from microgrid.config import (
+    BATTERY_TRADING_TYPES,
+    SELLER_TRADING_TYPES,
+    STANDARD,
+    BehaviorConfig,
+    SimulationConfig,
+)
 from microgrid.market.base import LoggingMarket, MarketInterface, OrderSide
 from microgrid.market.cda import CDAMarket
+from microgrid.metrics import compatible_kwh
 from microgrid.physics import PhysicalSimulator, SyncError
 from microgrid.profiles.base import EnergyProfile
-from microgrid.profiles.consumption import ConsumptionProfile
+from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
 from microgrid.profiles.solar import SolarProfile
 from microgrid.profiles.timeseries import ProfileTable
 
 
 MARKET_BACKENDS = ("cda", "cda_zmq", "logging")
+# Second entropy word of the behavior generator: same seed, separate stream,
+# so assigning types never draws from the shared model.rng.
+BEHAVIOR_STREAM = 0xBE4A
+
+
+def _trading_type_fits(name: str, has_pv: bool, has_battery: bool) -> bool:
+    if name in BATTERY_TRADING_TYPES:
+        return has_pv and has_battery
+    if name in SELLER_TRADING_TYPES:
+        return has_pv
+    return True
+
+
+def _assign_axis(
+    rng: np.random.Generator,
+    axis: str,
+    share: float,
+    weights: dict[str, float],
+    allowed: list[list[str]],
+) -> list[str]:
+    """Pick round(share x eligible) homes and give each a weighted type.
+
+    ``allowed[i]`` lists the non-standard types home i can take; a home with
+    none is not eligible. Rounding is half up, as in ``household_mix``.
+    """
+    types = [STANDARD] * len(allowed)
+    if share <= 0:
+        return types
+    eligible = [
+        i for i, names in enumerate(allowed) if any(weights.get(n, 0.0) > 0 for n in names)
+    ]
+    k = math.floor(share * len(eligible) + 0.5)
+    if k == 0:
+        warnings.warn(
+            f"{axis}_share={share} selects no household out of {len(eligible)} eligible",
+            stacklevel=3,
+        )
+        return types
+    chosen = sorted(int(i) for i in rng.choice(eligible, size=k, replace=False))
+    for i in chosen:
+        names = [n for n in allowed[i] if weights.get(n, 0.0) > 0]
+        p = np.array([weights[n] for n in names], dtype=float)
+        types[i] = names[int(rng.choice(len(names), p=p / p.sum()))]
+    return types
+
+
+def assign_behaviors(
+    behavior: BehaviorConfig,
+    households: Sequence[tuple[bool, bool]],
+    *,
+    seed: int | None,
+    synthetic_profiles: bool = True,
+) -> list[tuple[str, str]]:
+    """(consumption type, trading type) of each household, in creation order.
+
+    ``households`` holds (has PV, has battery) per home. Each axis gets its
+    own child stream, so changing one share never moves the other axis.
+    Consumption types reshape the synthetic load curve only: with CSV
+    profiles a positive ``consumption_share`` is skipped with a warning.
+    """
+    behavior.validate()
+    n = len(households)
+    consumption = [STANDARD] * n
+    trading = [STANDARD] * n
+    if behavior.consumption_share <= 0 and behavior.trading_share <= 0:
+        return list(zip(consumption, trading))
+
+    entropy = None if seed is None else [seed, BEHAVIOR_STREAM]
+    consumption_rng, trading_rng = (
+        np.random.default_rng(child) for child in np.random.SeedSequence(entropy).spawn(2)
+    )
+    if behavior.consumption_share > 0 and not synthetic_profiles:
+        warnings.warn(
+            "consumption types apply to synthetic profiles only; "
+            "consumption_share is ignored with CSV profiles",
+            stacklevel=2,
+        )
+    elif behavior.consumption_share > 0:
+        names = [t for t in behavior.consumption_types if t != STANDARD]
+        consumption = _assign_axis(
+            consumption_rng,
+            "consumption",
+            behavior.consumption_share,
+            behavior.consumption_weights,
+            [names] * n,
+        )
+    if behavior.trading_share > 0:
+        names = [t for t in behavior.trading_types if t != STANDARD]
+        trading = _assign_axis(
+            trading_rng,
+            "trading",
+            behavior.trading_share,
+            behavior.trading_weights,
+            [[t for t in names if _trading_type_fits(t, *home)] for home in households],
+        )
+    return list(zip(consumption, trading))
 
 
 def _build_market(backend: str, agent_ids: list[int], config: SimulationConfig) -> MarketInterface:
@@ -72,28 +182,43 @@ class MicrogridModel(Model):
         self.current_step = 0
         if backend not in MARKET_BACKENDS:
             raise ValueError(f"unknown market_backend {backend!r}; use one of {MARKET_BACKENDS}")
-        strategy = TradingStrategy(tariff=self.config.tariff)
         step_hours = self.config.step_hours
 
         self._pv_peak_kw = pv_peak_kw
         self._profile_table = self._load_profile_table()
 
+        # Every prosumer gets a battery below; consumers have neither.
+        behaviors = assign_behaviors(
+            self.config.behavior,
+            [(True, True)] * num_prosumers + [(False, False)] * num_consumers,
+            seed=seed,
+            synthetic_profiles=self._profile_table is None,
+        )
+
         # Household index i (prosumers first, then consumers) selects row
         # group i mod k of the profile CSV in csv mode. In csv mode the file
         # already holds each home's PV power, so pv_peak_kw is not used.
         for i in range(num_prosumers):
+            consumption_type, trading_type = behaviors[i]
             ProsumerAgent(
                 self,
                 solar_profile=self._make_solar_profile(i),
-                consumption_profile=self._make_consumption_profile(i),
-                strategy=strategy,
+                consumption_profile=self._make_consumption_profile(i, consumption_type),
+                strategy=self._make_strategy(trading_type),
                 battery=Battery.from_config(self.config.battery, step_hours),
+                consumption_type=consumption_type,
+                trading_type=trading_type,
             )
         for j in range(num_consumers):
+            consumption_type, trading_type = behaviors[num_prosumers + j]
             ConsumerAgent(
                 self,
-                consumption_profile=self._make_consumption_profile(num_prosumers + j),
-                strategy=strategy,
+                consumption_profile=self._make_consumption_profile(
+                    num_prosumers + j, consumption_type
+                ),
+                strategy=self._make_strategy(trading_type),
+                consumption_type=consumption_type,
+                trading_type=trading_type,
             )
 
         # Built after the agents: cda_zmq needs one network node per agent id.
@@ -118,6 +243,7 @@ class MicrogridModel(Model):
         self.avg_trade_price = math.nan
         self.buy_orders = 0
         self.sell_orders = 0
+        self.compatible_kwh = 0.0
 
         # The panel reads history while Play steps on another thread.
         # collect() and those copies share this lock so a chart never sees
@@ -137,6 +263,7 @@ class MicrogridModel(Model):
                 "AvgTradePrice": "avg_trade_price",
                 "BuyOrders": "buy_orders",
                 "SellOrders": "sell_orders",
+                "CompatibleKwh": "compatible_kwh",
                 "AvgProsumerSoC": self._avg_prosumer_soc,
                 "BatteryShortfall": "battery_shortfall_kwh",
                 "BatteryFadeLoss": "battery_fade_loss_kwh",
@@ -154,6 +281,8 @@ class MicrogridModel(Model):
                 "CashTL": "cash_tl",
                 "State": lambda a: a.state.value,
                 "Label": "label",
+                "ConsumptionType": "consumption_type",
+                "TradingType": "trading_type",
             },
         )
 
@@ -183,14 +312,42 @@ class MicrogridModel(Model):
             start_day_of_year=self.config.start_day_of_year,
         )
 
-    def _make_consumption_profile(self, index: int) -> EnergyProfile:
+    def _make_consumption_profile(
+        self, index: int, consumption_type: str = STANDARD
+    ) -> EnergyProfile:
         if self._profile_table is not None:
             return self._profile_table.consumption_profile(index)
+        behavior = self.config.behavior.consumption_types[consumption_type]
         return ConsumptionProfile(
             step_hours=self.config.step_hours,
             steps_per_day=self.config.steps_per_day,
             rng=self.rng,
-            scale=float(self.rng.uniform(0.7, 1.3)),
+            # One draw per home whatever its type, so the shared rng order
+            # holds; the type scale multiplies it.
+            scale=float(self.rng.uniform(0.7, 1.3)) * behavior.scale,
+            morning_peak_kw=MORNING_PEAK_KW * behavior.morning_peak_factor,
+            evening_peak_kw=EVENING_PEAK_KW * behavior.evening_peak_factor,
+            window_start_hour=behavior.window_start_hour,
+            window_end_hour=behavior.window_end_hour,
+            window_factor=behavior.window_factor,
+            extra_peak_kw=behavior.extra_peak_kw,
+            extra_peak_hour=behavior.extra_peak_hour,
+            extra_peak_sigma_hours=behavior.extra_peak_sigma_hours,
+        )
+
+    def _make_strategy(self, trading_type: str) -> TradingStrategy:
+        """A strategy object of the home's own: types differ in margins and
+        SoC pricing. "standard" keeps today's parameters."""
+        behavior = self.config.behavior.trading_types[trading_type]
+        return TradingStrategy(
+            tariff=self.config.tariff,
+            sell_margin=behavior.sell_margin,
+            buy_margin=behavior.buy_margin,
+            soc_pricing=behavior.soc_pricing,
+            window_start_hour=behavior.window_start_hour,
+            window_end_hour=behavior.window_end_hour,
+            window_sell_margin=behavior.window_sell_margin,
+            reserve_soc=behavior.reserve_soc,
         )
 
     @staticmethod
@@ -328,7 +485,12 @@ class MicrogridModel(Model):
         self.grid_export_kwh += self.fallback_export_kwh
 
     def _collect(self) -> None:
-        """Stage 4/4: record this step's data."""
+        """Stage 4/4: record this step's data.
+
+        ``compatible_kwh`` is computed here from the step's orders, not in the
+        market stage: it measures the market and must not change it.
+        """
+        self.compatible_kwh = compatible_kwh(self.market.orders_at(self.current_step))
         with self._history_lock:
             self.datacollector.collect(self)
 

@@ -14,11 +14,11 @@ Fazlar PSD 8.1'i izler; ayrıntılar Geliştirme Planı dokümanında.
 | Faz | Kapsam | Lider | Durum |
 |---|---|---|---|
 | 1 | Literatür, gereksinimler, tek kod tabanı, sabit veri yapıları | Tüm ekip | Tamamlandı |
-| 2 | Mesa ile ajan mantığı ve enerji profilleri | Erol | Çekirdek + veri hattı hazır (kalibre mock, CSV, Ausgrid/PVGIS). SoC payı ve fiyatı Faz 6'da |
+| 2 | Mesa ile ajan mantığı ve enerji profilleri | Erol | Çekirdek + veri hattı hazır (kalibre mock, CSV, Ausgrid/PVGIS). SoC payı ve fiyatı Faz 6'da. Davranış çeşitliliği (tüketim ve ticaret tipleri, varsayılan kapalı) |
 | 3 | ZeroMQ P2P iletişim altyapısı | Kutluay | Tamamlandı; açık not: Windows'ta 50 düğüm tcp (aşağıda) |
 | 4 | CDA piyasa mekanizması (ZeroMQ üzerinden) | Yusuf | `cda_zmq` hazır: her düğümde CDA kopyası, TRADE/NACK onayı, grid fallback |
 | 5 | Mesa-SimPy ko-simülasyonu ve performans testleri | Erol + Kutluay | Tamamlandı: SimPy batarya fiziği, grid fallback, KPI'lar (`metrics.py`) ve 10/30/50 ajan performans deneyi |
-| 6 | Veri analizi ve final dokümantasyon | Yusuf | Analiz betiği hazır: 8 seed, yaz/kış, dört duyarlılık grafiği; sentetik ve Ausgrid+PVGIS |
+| 6 | Veri analizi ve final dokümantasyon | Yusuf | Analiz betiği hazır: 8 seed, yaz/kış, yedi duyarlılık ekseni (üçü davranış ve marj), CDA eşleşme oranı; sentetik ve Ausgrid+PVGIS |
 
 ## Kurulum ve Çalıştırma
 
@@ -66,10 +66,11 @@ sistem `"cda_zmq"` (`python run.py --backend cda_zmq`); baseline `"logging"`.
 
 ```
 microgrid/
-├── config.py        SimulationConfig (market_backend dahil)
+├── config.py        SimulationConfig (market_backend dahil), BehaviorConfig (davranış tipleri)
 ├── model.py         MicrogridModel + DataCollector + cash_tl settlement
 ├── physics.py       PhysicalSimulator: SimPy slotu, batarya planlarını dakikalık uygular
-├── metrics.py       KPI'lar (şebeke bağımlılığı, işlem başarı oranı, maliyet) + adım süresi ölçümü
+├── metrics.py       KPI'lar (şebeke bağımlılığı, işlem başarı oranı, maliyet, CDA eşleşme oranı,
+│                    tip bazlı fatura) + adım süresi ölçümü
 ├── agents/          HouseholdAgent, Battery, TradingStrategy (Phase 2; 4a'da aynı)
 ├── profiles/        Sentetik PV + tüketim (İstanbul mevsimleri), CSV profilleri,
 │                    Ausgrid + PVGIS dönüştürücü (real_data.py)
@@ -209,8 +210,8 @@ python -m experiments.analyze --profiles data/profiles_istanbul.csv --out result
 ```
 
 Varsayılan koşu `results/analysis/` altına ham satırlar (`runs.csv`), ortalama ve
-örneklem sapması (`summary.csv`), `seasons.png`, dört `sensitivity_*.png` ve
-`evidence.md` (PSD 9.1: kriter, ölçülen değer, hangi test) yazar. `results/`
+örneklem sapması (`summary.csv`), `seasons.png`, yedi `sensitivity_*.png`,
+`behavior_bills.png` ve `evidence.md` (PSD 9.1: kriter, ölçülen değer, hangi test) yazar. `results/`
 git'e girmez; aşağıdaki tablo bu koşunun metnidir.
 
 Koşul: 10 ajan (%60 prosumer), 3 gün, sentetik profil. Yaz = yılın 172. günü, kış = 355. Ekonomi
@@ -274,6 +275,208 @@ ihlali 0.
 | Yaz (21 Haziran) | %56.0 → %30.8 | %44.9 | 0.449 | 102.3 |
 | Kış (21 Aralık) | %68.3 → %57.8 | %15.3 | 0.153 | 77.8 |
 
+## Davranış çeşitliliği
+
+Varsayılan koşuda bütün haneler aynı kuralla karar verir: aynı yük eğrisi
+(yalnızca 0.7–1.3 ölçek farkı), aynı marj. Bu durumda her alış fiyatı her
+satış fiyatının üstünde kalır ve CDA'nın fiyat önceliği sonucu belirlemez.
+`BehaviorConfig` (`microgrid/config.py`) hanelerin bir kısmına farklı bir
+davranış tipi verir. İki bağımsız eksen vardır:
+
+- **Tüketim tipi:** ev nasıl yaşıyor. Yalnızca sentetik profilde uygulanır;
+  CSV profilde tüketim dosyadan gelir, tip yok sayılır ve bir uyarı basılır.
+- **Ticaret tipi:** ev nasıl fiyat veriyor.
+
+Varsayılan kapalıdır: iki oran da 0 iken çıktı, bu özellik eklenmeden önceki
+`main` (df443f8) ile bit düzeyinde aynıdır (`tests/test_model.py::test_behavior_off_matches_golden`).
+
+```python
+from microgrid.config import BehaviorConfig, SimulationConfig
+
+config = SimulationConfig(
+    behavior=BehaviorConfig(consumption_share=0.3, trading_share=0.2),
+)
+# Yalnızca belirli tipler: ağırlığı 0 olan tip atanmaz.
+only_night = BehaviorConfig(trading_share=0.34, trading_weights={"night_seller": 1.0})
+```
+
+**Atama.** Her eksende `k = ⌊oran × uygun ev sayısı + 0.5⌋` ev tekrarsız
+seçilir, her birine o eksenin ağırlıklarıyla bir tip verilir; tip eve uygun
+değilse ağırlıklar uygun tipler arasında yeniden normalize edilir. `k = 0`
+çıkarsa uyarı basılır. Satıcı fiyat tipleri (`opportunist`, `cheap_seller`)
+yalnızca prosumer'a, `night_seller` yalnızca bataryalı prosumer'a verilir;
+diğerleri her eve uygundur. Atama ortak `model.rng`'den çekmez: ayrı bir
+üretici (`SeedSequence([seed, BEHAVIOR_STREAM])`, eksen başına bir alt akış)
+kullanır. Ortak üreticiden çekseydi bütün profil gürültüsü kayar ve aynı seed
+farklı sonuç verirdi. Atama yalnızca seed'e bağlı olduğu için baseline
+(`logging`) koşusu aynı evlere aynı tipleri verir. Tipler STATUS mesajına
+girmez (protokol v2 dondurulmuş); komşular yalnızca teklifleri görür.
+
+### Tipler
+
+Tablodaki bütün sayılar **varsayımdır**, ölçülmüş ya da kaynağa dayanan
+değerler değildir. Fiyatlar varsayılan tarifededir (bant = 3.50 − 1.20 = 2.30 TL/kWh).
+
+| Tüketim tipi | Ne değişir | Parametre (varsayım) |
+|---|---|---|
+| `night_shift` | Gece yükü yüksek, sabah zirvesi yok | 22:00–06:00 arası yük ×1.75, sabah zirvesi 0 |
+| `home_office` | Mesai saatinde evde | 09:00–17:00 arası yük ×1.5 |
+| `ev_owner` | Elektrikli araç akşam şarj olur | Ek tepe 1.5 kW, 21:30, σ 1 saat (ev ölçeğiyle büyümez) |
+| `low_usage` | Tek kişilik ya da yaşlı hane | Ölçek ×0.6, akşam zirvesi ×0.5 |
+
+| Ticaret tipi | Kime | Fiyat (varsayım) |
+|---|---|---|
+| `opportunist` | Prosumer | Satış marjı 0.9 → ask 3.27, doluluktan bağımsız |
+| `cheap_seller` | Prosumer | Satış marjı 0.05 → ask ~1.32, doluluktan bağımsız |
+| `eager_buyer` | Herkes | Alış marjı 0 → bid 3.50, doluluktan bağımsız |
+| `bargain_buyer` | Herkes | Alış marjı 0.9 → bid ~1.43, doluluktan bağımsız |
+| `night_seller` | Bataryalı prosumer | 18:00–23:00 penceresinde depodan satar, ask 3.27, yedek doluluk 0.30 |
+
+Doluluktan bağımsız fiyat (`soc_pricing=False`) yalnızca fiyatı sabitler;
+bataryanın fazladan ve açıktan aldığı pay standart evdeki gibi kalır.
+`night_seller` pencere dışında fazlanın tamamını depolar. Pencere içinde
+bataryadan yalnızca 0.30 yedeğin üstündeki enerjiyi çıkarır: bu enerji önce
+evin kendi açığını karşılar, kalanı satılır. Doluluk yedeğe inince açık
+piyasadan alınır. Pencere dışında açık varsa standart kural geçerlidir.
+
+Tek yerde toplu varsayımlar tablosu:
+
+| Değer | Nerede | Kaynak |
+|---|---|---|
+| Gece yükü ×1.75, sabah zirvesi 0 | `night_shift` | Varsayım |
+| Gündüz yükü ×1.5 (09–17) | `home_office` | Varsayım |
+| 1.5 kW, 21:30, σ 1 saat | `ev_owner` | Varsayım |
+| Ölçek ×0.6, akşam ×0.5 | `low_usage` | Varsayım |
+| Marj 0.9 / 0.05 (satış), 0 / 0.9 (alış) | Fiyat tipleri | Varsayım |
+| 18:00–23:00, ask marjı 0.9, yedek 0.30 | `night_seller` | Varsayım |
+| Aykırı tipler arasında eşit ağırlık | `*_weights` | Varsayım |
+
+### Eşleşme oranı
+
+`metrics.py` her adımda **uyumlu hacmi** (`CompatibleKwh`) hesaplar: o
+adımın emirleriyle, bir alışın fiyatı kendisine eşit ya da düşük her satışla
+eşleşebildiği en büyük toplam hacim. Eşleşme oranı = Σ yerel kWh / Σ uyumlu
+kWh (`match_rate`); `min_step_match_rate`, uyumlu hacmi olan adımlar
+arasındaki en düşük oran (Mimari §8, kriter 3: her adımda > 0.5). Oran 1'i
+geçemez. Tip bazlı fatura (`bill_<eksen>_<tip>_tl`) o tipteki evlerin
+ortalama faturasıdır; `bill_saving_*` aynı seed'in baseline'ına göre ev
+başına tasarruftur.
+
+### Sonuçlar
+
+`python -m experiments.analyze` üç yeni ekseni de koşar: `trading_share`,
+`consumption_share` (0, 0.1, 0.2, 0.3, 0.5) ve `margin` (standart tipin iki
+marjı, 0.25, 0.5, 0.75, 1.0; tipler kapalı). `trading_share` 0.2 kışın da
+koşar. Her eksende ilk seed ve bir değerle bir `cda_zmq` koşusu yapılır.
+Grafikler `sensitivity_trading_share.png`, `sensitivity_consumption_share.png`,
+`sensitivity_margin.png` (ikinci panel eşleşme oranı) ve `behavior_bills.png`.
+
+**Koşul:** sentetik profil, 10 ajan (6 prosumer, 4 tüketici), 3 gün, yaz
+(gün 172) ve `trading_share` 0.2 için kış (gün 355), seed 42–46 (n=5),
+ortalama ± örneklem sapması, `cda` (baseline `logging`). macOS (Darwin
+25.6.0 arm64), Python 3.13.1, 5 Aralık 2026, `behaviors` dalı. 337 koşu
+hatasız; kısıt ihlali 0, en büyük enerji dengesi hatası 1.8e-15 kWh; beş
+`cda_zmq` kontrolünün beşi de `cda` ile aynı işlemleri ve faturayı verdi,
+mesaj kaybı 0. Varsayılan nokta (oranlar 0, marj 0.25) yukarıdaki Faz 6
+duyarlılık tablosuyla aynı: %47.2 ± 1.9.
+
+| Eksen | Değer | Bağımlılık baseline → P2P | Azalma | Eşleşme oranı | En kötü adım |
+|---|---|---|---|---|---|
+| `trading_share` | 0 | %43.1 → %22.8 | %47.2 ± 1.9 | 1.000 | 1.000 |
+| | 0.1 | %43.7 → %23.7 | %45.8 ± 2.8 | 1.000 | 1.000 |
+| | 0.2 | %44.9 → %25.1 | %44.2 ± 3.2 | 0.999 ± 0.001 | 0.917 |
+| | 0.2 (kış) | %65.5 → %59.7 | %8.9 ± 1.2 | 0.998 ± 0.003 | 0.703 |
+| | 0.3 | %44.1 → %24.3 | %44.9 ± 2.6 | 0.996 ± 0.005 | 0.617 |
+| | 0.5 | %44.4 → %24.6 | %44.7 ± 2.4 | 0.994 ± 0.005 | 0.625 |
+| `consumption_share` | 0.1 | %43.6 → %22.7 | %48.1 ± 1.3 | 1.000 | 1.000 |
+| | 0.2 | %45.4 → %23.9 | %47.3 ± 4.7 | 1.000 | 1.000 |
+| | 0.3 | %46.9 → %25.0 | %46.6 ± 4.0 | 1.000 | 1.000 |
+| | 0.5 | %43.4 → %24.4 | %43.9 ± 6.2 | 1.000 | 1.000 |
+| `margin` | 0.25, 0.5 | %43.1 → %22.8 | %47.2 ± 1.9 | 1.000 | 1.000 |
+| | 0.75 | %43.1 → %25.1 | %41.8 ± 1.9 | 1.000 | 1.000 |
+| | 1.0 | %43.1 → %43.1 | %0.0 | 1.000 | 1.000 |
+
+"En kötü adım", beş seed'in bütün adımları içindeki en düşük oran.
+Tüketim tipleri baseline bağımlılığını da değiştirir (ev ne kadar ve ne
+zaman tüketiyor), bu yüzden o eksende azalmanın yanında baseline da oynar.
+
+Ne gösteriyor:
+
+- **Fiyat, eşleşebilecek hacmi belirliyor; CDA o hacmi neredeyse tamamen
+  eşleştiriyor.** Bütün haneler standartken eşleşme oranı her marjda 1.0.
+  Marj 0.5'te en yüksek ask ile en düşük bid 2.35'te buluşur, kitap hâlâ
+  kesişir; 0.75'te kesişen hacim azalır, 1.0'da neredeyse hiç kalmaz ve
+  azalma %0'a iner. Kaybolan şey eşleştirme verimi değil, uyumlu hacmin kendisi.
+- **Ticaret tipleri karışınca CDA'nın sıralı eşleştirmesi görünür hale geliyor.**
+  Emirler geldikçe eşleştiği için bazı adımlarda uyumlu hacmin bir kısmı
+  kaçar: `trading_share` 0.3'te en kötü adım 0.617. Bu koşullarda bütün
+  adımlar kriter 3'ün 0.5 eşiğinin üstünde.
+- **Çeşitlilik bağımlılık azalmasını artırmadı.** `trading_share` 0 → 0.5'te
+  %47.2 → %44.7, `consumption_share` 0 → 0.5'te %47.2 → %43.9; farklar
+  yaklaşık 1–2 sapma, beş seed'le kesin bir eğilim söylenemez.
+
+Tip bazlı tasarruf (ev başına, 3 gün, baseline'a göre; yaz, ilgili oran 0.5).
+Tipler arasında mutlak fatura değil tasarruf karşılaştırılır, çünkü fatura
+evin prosumer ya da tüketici olmasına bağlıdır. Parantez içi sayı, beş seed
+boyunca o tipin kaç eve atandığıdır; birkaç tipte örnek çok azdır ve bu
+sıralama zayıf bir kanıttır.
+
+| Ticaret tipi | Tasarruf (TL) | | Tüketim tipi | Tasarruf (TL) |
+|---|---|---|---|---|
+| `bargain_buyer` (10) | 10.20 | | `home_office` (8) | 14.55 |
+| `standard` (25) | 9.22 | | `standard` (25) | 8.99 |
+| `cheap_seller` (2) | 8.09 | | `night_shift` (5) | 8.89 |
+| `eager_buyer` (10) | 7.49 | | `low_usage` (5) | 7.39 |
+| `night_seller` (2) | 7.15 | | `ev_owner` (7) | 5.51 |
+| `opportunist` (1) | 6.20 | | | |
+
+- **Gece satıcısı kâr etmiyor.** Yazın standart evden az tasarruf ediyor;
+  3 günde sunduğu 146.6 kWh'nin 18.9 kWh'ini yerelde satabildi (iki ev ×
+  beş seed toplamı). Seed 42'nin tek günlük koşusunda görülen sebep:
+  akşam penceresindeki 3.27'lik ask'ı karşılayan alıcı yoktu; bataryasız
+  tüketiciler 2.925 teklif etti, standart prosumer'ların bataryası doluydu. Kışın (`trading_share` 0.2, üç atama) tasarrufu 0.01 TL.
+- **Fırsatçı satıcı neredeyse hiç satamıyor:** yaz 87.6 kWh sunup 2.8 kWh,
+  kış 13.9 kWh sunup 0.3 kWh sattı. Kalan fazla feed-in fiyatından şebekeye gider.
+- **Gündüz yükü olan ev en çok kazanıyor (`home_office`).** Olası sebep,
+  ölçülmedi: mesai yükü yaz güneşiyle çakışıyor, ev o saatlerde komşu
+  fazlasını perakendenin altında alabiliyor.
+
+Tip bazlı satış hacimleri KPI değildir; `cda` koşusunun işlem kaydından
+sayıldı (aynı koşul, seed 42–46).
+
+### Bulgular ve plandan sapmalar
+
+- **`night_shift` gece yükü standart evin ~1.57 katı, 1.75 değil.** Koşul:
+  gürültü 0, tek gün, 22:00–06:00 penceresi (`tests/test_profiles.py`).
+  Pencere çarpanı 1.75'tir; fark, standart evin 07:30 sabah zirvesinin
+  (σ 1.5 saat) 04:00–06:00'ı da yüklemesinden ve gece çalışanında bu zirvenin
+  olmamasından gelir. Test, sabah zirvesi olmayan eve göre tam 1.75'i ölçer.
+- **Gece satıcısının yedeği korunur.** Planın formülü (`−(kendi açığı +
+  satılabilir)`) evin kendi açığını yedekten de karşılıyordu ve doluluk
+  pencere içinde `soc_min`'e iniyordu; bu, planın "doluluk yedeğin altına
+  inmez" kuralı ve testiyle çelişiyordu. Ekip kararıyla kural esas alındı:
+  pencere içinde boşaltma yalnızca yedeğin üstündeki enerjidir.
+- **Uyumlu hacim, tek fiyatlı açık artırma hacmi değil, en büyük eşleşme
+  hacmidir.** Planın yöntemi (alışlar azalan, satışlar artan sırada,
+  kesiştiği sürece biriktir) daha az sayabilir: alışlar 3.0 / 1.5 ve
+  satışlar 1.0 / 2.0 iken 1 kWh bulur, oysa 3.0–2.0 ve 1.5–1.0 ile 2 kWh
+  eşleşir. Ölçülen bir koşuda (seed 42, gün 172, 1 gün, `trading_share` 0.5)
+  CDA planın tanımından fazla eşleştirdi ve oran 1.0018 çıktı; ekip kararıyla
+  en büyük hacim kullanıldı ve oran 1'i geçemez.
+- **Kapasite kaybı boşaltma eksiği üretmiyor.** Kapasite azaldıkça
+  `soc_min × kapasite` tabanı da iner, boşaltılabilir enerji azalmaz; abartılı
+  kapasite kaybıyla yalnızca şarj eksiği oluşur. Boşaltma eksiğinin
+  perakendeden ödendiği bu yüzden boşaltmanın yarısını teslim eden yapay bir
+  bataryayla test edilir (`tests/test_physics.py`).
+- **Yuvarlama yukarı:** `k` için Python'un `round`'u (çifte yuvarlama) yerine
+  `⌊x + 0.5⌋`; 10 uygun evde 0.25 oranı 2 değil 3 ev verir, `perf_scale`'deki
+  prosumer oranı gibi.
+- **Eksen başına ayrı alt akış:** plan tek üretici öneriyordu; iki eksen
+  ayrı akıştan çekiyor, böylece bir eksenin oranı diğerinin atamasını değiştirmez.
+- **Altın kayıt testi** KPI'ları ve üç ajanın dört sütununu (gün toplamı,
+  12:00 ve 20:00 adımları) 1e-12 göreli toleransla karşılaştırır; tam seri
+  ayrıca bayt bayt karşılaştırılarak doğrulandı.
+
 ## CDA kuralları
 
 - Bid fiyatı >= ask fiyatı → match; clearing = midpoint.
@@ -282,6 +485,16 @@ ihlali 0.
 - `LoggingMarket` silinmedi (`market_backend="logging"`) — Phase 6 baseline.
 - Ödeme her backend'de aynı yoldan: yalnızca `trades_at(step)` işlemleri yerel
   fiyattan ödenir, kalan alım perakende, kalan satış feed-in fiyatından.
+- **Fiyat ne zaman eşleşmeyi kısıtlar.** Varsayılan senaryoda (bütün haneler
+  standart, marj 0.25) en yüksek ask (~1.78) en düşük bid'in (~2.93) altındadır:
+  her alış her satışı keser, adım başına eşleşen hacim min(Σ alış, Σ satış)
+  olur ve aktivasyon sırası toplamı değiştirmez. Eşleşme oranı 1.0
+  (`tests/test_metrics.py::test_match_rate_is_one_with_the_types_off`).
+  Fiyat iki durumda bağlayıcı olur: marj büyüyünce (0.75'te kesişen hacim
+  azalır, 1.0'da neredeyse sıfırlanır) ve ticaret tipleri karışınca (ör.
+  3.27'lik ask, 1.43'lük bid). İkincisinde CDA emirleri geldikçe eşleştirdiği
+  için uyumlu hacmin bir kısmını kaçırabilir. Ölçümler "Davranış çeşitliliği"
+  bölümünde.
 
 ## Faz 4: merkezsiz CDA (`cda_zmq`)
 
@@ -540,6 +753,7 @@ SoC değil.
 | Başlangıç günü | yılın günü | `start_day_of_year=172` (21 Haziran) |
 | Profil kaynağı | — | `profile_source=synthetic` (veya `csv`) |
 | Pazar | — | `market_backend=cda` |
+| Davranış | oran [0, 1] | `behavior=BehaviorConfig()`: `consumption_share=0`, `trading_share=0` (kapalı); tipler ve parametreler varsayım |
 
 ## Test Stratejisi
 
@@ -566,7 +780,17 @@ SoC değil.
 - `test_perf_scale.py` — 10 ajan × 3 backend (1 gün) temiz, `cda_zmq` = `cda`, hata satırı,
   CSV + grafik; 30/50 ajan 3 günlük tam matris `@pytest.mark.slow`
 - `test_analyze.py` — ortalama ± örneklem sapması, NaN KPI'nın dışlanması, mevsim
-  penceresi, tarife grafiği; 1 seed / 1 gün duman koşusu (`--skip-sensitivity`)
+  penceresi, tarife grafiği; 1 seed / 1 gün duman koşusu (`--skip-sensitivity`);
+  davranış ve marj eksenleri: oran 0 = varsayılan nokta, baseline aynı tipleri alır,
+  `cda_zmq` kontrolü ve kış noktası, duman koşusu (`--sweeps`)
+- Davranış çeşitliliği (`test_model.py`, `test_profiles.py`, `test_agents.py`,
+  `test_cda.py`, `test_physics.py`, `test_metrics.py`, `test_zmq_market.py`):
+  oranlar 0 iken altın kayıtla birebir aynı sonuç; atama tekrarlanabilir ve ortak
+  `model.rng`'ye dokunmuyor; uygunluk; her tüketim tipinin eğrisi ve çağrı başına
+  tek gürültü çekilişi; fiyat tipleri ve CDA'da fiyatın belirleyici olması; gece
+  satıcısının penceresi, yedeği ve fallback'i; tipler açıkken `cda_zmq` = `cda`;
+  uyumlu hacim küçük kitaplarda, oran ≤ 1, tip faturalarının toplamı = topluluk
+  maliyeti
 
 İletişim testlerinde her bekleme bir son tarihe bağlı poll'dur; doğruluk hiçbir
 yerde "yeterince uzun" bir `sleep`'e bırakılmaz. Bozuk bir uygulama testi asmaz,

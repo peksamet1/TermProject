@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microgrid.config import SimulationConfig
+from microgrid.config import BehaviorConfig, SimulationConfig
 from microgrid.model import MicrogridModel
 from microgrid.profiles.timeseries import (
     ProfileDataError,
@@ -140,3 +140,23 @@ def test_unknown_source_or_missing_path_is_rejected():
         MicrogridModel(config=SimulationConfig(profile_source="excel"))
     with pytest.raises(ValueError, match="profile_csv_path"):
         MicrogridModel(config=SimulationConfig(profile_source="csv"))
+
+
+def test_consumption_types_are_ignored_with_csv_profiles(tmp_path):
+    """The file already holds each home's load: consumption types would not
+    reshape it, so the model warns and the run does not change."""
+    from microgrid.metrics import run_kpis
+
+    path = generate_synthetic_csv(tmp_path / "s.csv", households=10, days=1, seed=3)
+
+    def run(**behavior):
+        config = csv_config(path, behavior=BehaviorConfig(**behavior))
+        with MicrogridModel(config=config) as model:
+            model.run()
+            return model, run_kpis(model)
+
+    _, plain = run()
+    with pytest.warns(UserWarning, match="synthetic profiles only"):
+        model, typed = run(consumption_share=0.5)
+    assert {a.consumption_type for a in model.agents} == {"standard"}
+    assert typed == plain

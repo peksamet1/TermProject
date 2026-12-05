@@ -3,7 +3,7 @@
 import pytest
 
 from microgrid.comm.protocol import OrderMessage
-from microgrid.config import SimulationConfig
+from microgrid.config import BehaviorConfig, SimulationConfig
 from microgrid.market.base import OrderSide
 from microgrid.model import MicrogridModel
 
@@ -12,8 +12,10 @@ from .conftest import market_grid_net
 STEPS = 48  # 00:00-12:00 covers the first trades of the day
 
 
-def run_model(backend: str, steps: int = STEPS, **comm) -> MicrogridModel:
-    config = SimulationConfig(market_backend=backend)
+def run_model(
+    backend: str, steps: int = STEPS, behavior: BehaviorConfig | None = None, **comm
+) -> MicrogridModel:
+    config = SimulationConfig(market_backend=backend, behavior=behavior or BehaviorConfig())
     for key, value in comm.items():
         setattr(config.comm, key, value)
     model = MicrogridModel(config=config)
@@ -120,3 +122,19 @@ def test_close_releases_sockets_and_unknown_backend_is_rejected():
     assert model.market.net.closed
     with pytest.raises(ValueError, match="cda_zmq"):
         MicrogridModel(market_backend="zmq")
+
+
+def test_lossless_run_matches_in_process_cda_with_trading_types():
+    """Price types make some orders miss: the ZeroMQ copies must still agree
+    with the in-process CDA on every trade and every balance."""
+    behavior = dict(trading_share=0.5, consumption_share=0.5)
+    cda = run_model("cda", steps=96, behavior=BehaviorConfig(**behavior))
+    with run_model("cda_zmq", steps=96, behavior=BehaviorConfig(**behavior)) as zmq_model:
+        assert {a.trading_type for a in cda.agents} != {"standard"}
+        assert len(cda.market.trades) > 0
+        assert zmq_model.market.trades == cda.market.trades
+        assert cash(zmq_model) == cash(cda)
+        a = cda.datacollector.get_model_vars_dataframe()
+        b = zmq_model.datacollector.get_model_vars_dataframe()
+        for column in ("GridImport", "GridExport", "LocalTradedKwh", "LocalTradeCount"):
+            assert b[column].tolist() == pytest.approx(a[column].tolist(), abs=1e-9)

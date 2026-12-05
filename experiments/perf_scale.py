@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import math
 import platform
 import sys
@@ -46,8 +47,15 @@ from pathlib import Path
 
 import zmq
 
-from microgrid.config import BatteryConfig, CommConfig, SimulationConfig, TariffConfig
-from microgrid.metrics import StageTimer, reduction_pct, run_kpis
+from microgrid.config import (
+    STANDARD,
+    BatteryConfig,
+    BehaviorConfig,
+    CommConfig,
+    SimulationConfig,
+    TariffConfig,
+)
+from microgrid.metrics import BILL_KPIS, StageTimer, reduction_pct, run_kpis
 from microgrid.model import MARKET_BACKENDS, MicrogridModel
 from microgrid.physics import SyncError
 
@@ -62,6 +70,8 @@ SEED = 42
 RESULTS_DIR = Path("results")
 ERROR_CHARS = 160
 CSV_PATH = RESULTS_DIR / "perf_scale.csv"
+# What a household of each type saves against the same seed's baseline (TL).
+BILL_SAVINGS = tuple(name.replace("bill_", "bill_saving_", 1) for name in BILL_KPIS)
 PNG_PATH = RESULTS_DIR / "perf_scale.png"
 
 COLUMNS = (
@@ -76,6 +86,7 @@ COLUMNS = (
     "grid_dependence", "dependence_reduction_pct", "trade_success_rate", "demand_fill_rate",
     "community_cost_tl", "cost_saving_tl",
     "fallback_import_kwh", "fallback_export_kwh", "fade_loss_kwh",
+    "match_rate", "min_step_match_rate", *BILL_KPIS, *BILL_SAVINGS,
     "status_loss", "order_loss", "timeouts", "late", "protocol_errors",
     "trades_proposed", "trades_confirmed", "trades_nacked", "trades_timed_out",
     "latency_p50_ms", "latency_p95_ms", "rtt_p50_ms", "rtt_p95_ms",
@@ -114,11 +125,15 @@ def make_config(
     battery_capacity_kwh: float | None = None,
     retail_tl_per_kwh: float | None = None,
     prosumer_share: float | None = None,
+    consumption_share: float | None = None,
+    trading_share: float | None = None,
+    margin: float | None = None,
 ) -> SimulationConfig:
     """One run's config. Keyword overrides are the Phase 6 sensitivity knobs.
 
     Omitted overrides keep ``SimulationConfig`` defaults, so the Phase 5
-    matrix (no keyword arguments) does not change.
+    matrix (no keyword arguments) does not change. ``margin`` sets both
+    margins of the "standard" trading type; the other types keep their own.
     """
     if prosumer_share is None:
         prosumers, consumers = household_mix(num_agents)
@@ -149,6 +164,14 @@ def make_config(
         if retail_tl_per_kwh <= config.tariff.feed_in_tl_per_kwh:
             raise ValueError("retail price must be above the feed-in price")
         config.tariff = TariffConfig(retail_tl_per_kwh=retail_tl_per_kwh)
+    if consumption_share is not None or trading_share is not None:
+        config.behavior = BehaviorConfig(
+            consumption_share=consumption_share or 0.0, trading_share=trading_share or 0.0
+        )
+    if margin is not None:
+        types = config.behavior.trading_types
+        types[STANDARD] = dataclasses.replace(types[STANDARD], sell_margin=margin, buy_margin=margin)
+        config.behavior.validate()
     if profiles:
         config.profile_source = "csv"
         config.profile_csv_path = profiles
@@ -229,6 +252,10 @@ def compare(rows: list[dict]) -> None:
                 row["grid_dependence"], base["grid_dependence"]
             )
             row["cost_saving_tl"] = base["community_cost_tl"] - row["community_cost_tl"]
+            # nan where the type is absent; the assignment depends only on
+            # the seed, so the baseline has the same homes in each type.
+            for bill, saving in zip(BILL_KPIS, BILL_SAVINGS):
+                row[saving] = base[bill] - row[bill]
         cda = by_cell.get((row["num_agents"], "cda"))
         if row["backend"] == "cda_zmq" and cda is not None:
             row["same_as_cda"] = (

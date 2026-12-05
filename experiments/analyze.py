@@ -11,7 +11,7 @@ writes ``results/analysis/``:
 
 - ``runs.csv`` — one row per finished simulation
 - ``summary.csv`` — mean and sample standard deviation across seeds
-- ``seasons.png``, ``sensitivity_*.png``
+- ``seasons.png``, ``sensitivity_*.png``, ``behavior_bills.png``
 - ``evidence.md`` — PSD 9.1 criteria, the measured value, and the test that
   backs it
 
@@ -29,6 +29,16 @@ Battery capacity cannot be zero (``Battery`` rejects it); the sweep starts
 at 2 kWh. Start-of-step SoC sets both the price and the battery's share of
 the net. At the default 0.25 margins every bid still clears every ask. The
 share changes the residual, so grid dependence moves with SoC.
+
+Behavior sweeps (``microgrid.config.BehaviorConfig``): ``trading_share`` and
+``consumption_share`` give that share of the homes a non-standard type;
+``margin`` sets both margins of the standard type with the types off. They
+plot the CDA match rate next to the reduction: with the types off every bid
+clears every ask and the rate is 1, so only these sweeps can move it.
+``trading_share`` 0.2 also runs in winter, when a night seller has little
+surplus to store. Each behavior sweep adds one ``cda_zmq`` run (first seed,
+one value) that must give the same trades and bills as ``cda``. The
+assignment depends only on the seed, so the baseline has the same types.
 """
 
 from __future__ import annotations
@@ -42,7 +52,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from experiments.perf_scale import DAYS, SEED, compare, run_one
+from experiments.perf_scale import BILL_SAVINGS, DAYS, SEED, compare, run_one
+from microgrid.config import CONSUMPTION_TYPES, TRADING_TYPES
+from microgrid.metrics import BILL_KPIS
 
 AGENTS = 10
 SEASON_DAYS = {"summer": 172, "winter": 355}
@@ -55,19 +67,32 @@ BATTERY_KWH = (2.0, 5.0, 10.0, 20.0)
 PROSUMER_SHARES = (0.2, 0.4, 0.6, 0.8, 1.0)
 PV_KW = (2.0, 5.0, 8.0)
 RETAIL_TL = (2.0, 3.5, 5.0)
+BEHAVIOR_SHARES = (0.0, 0.1, 0.2, 0.3, 0.5)
+MARGINS = (0.25, 0.5, 0.75, 1.0)
 DEFAULTS = {
     "start_day_of_year": SEASON_DAYS["summer"],
     "pv_peak_kw": 5.0,
     "battery_capacity_kwh": 10.0,
     "retail_tl_per_kwh": 3.5,
     "prosumer_share": 0.6,
+    "consumption_share": 0.0,
+    "trading_share": 0.0,
+    "margin": 0.25,
 }
 SWEEPS = {
     "battery_kwh": ("battery_capacity_kwh", BATTERY_KWH),
     "prosumer_share": ("prosumer_share", PROSUMER_SHARES),
     "pv_kw": ("pv_peak_kw", PV_KW),
     "retail_tl": ("retail_tl_per_kwh", RETAIL_TL),
+    "trading_share": ("trading_share", BEHAVIOR_SHARES),
+    "consumption_share": ("consumption_share", BEHAVIOR_SHARES),
+    "margin": ("margin", MARGINS),
 }
+# The value each behavior sweep also runs on cda_zmq (first seed only).
+ZMQ_CHECK = {"trading_share": 0.2, "consumption_share": 0.2, "margin": 0.75}
+WINTER_POINT = ("trading_share", 0.2)
+# Bills plotted per type: each axis at its widest share.
+BILL_CELLS = {"consumption": ("consumption_share", 0.5), "trading": ("trading_share", 0.5)}
 SUMMARY_METRICS = (
     "grid_dependence",
     "dependence_reduction_pct",
@@ -76,6 +101,10 @@ SUMMARY_METRICS = (
     "community_cost_tl",
     "cost_saving_tl",
     "local_traded_kwh",
+    "match_rate",
+    "min_step_match_rate",
+    *BILL_KPIS,
+    *BILL_SAVINGS,
 )
 RESULTS_DIR = Path("results") / "analysis"
 COLORS = {"logging": "#2a78d6", "cda": "#eb6834"}
@@ -184,14 +213,29 @@ def season_specs(seeds: tuple[int, ...], include_zmq: bool) -> list[tuple]:
     return specs
 
 
-def sensitivity_specs(seeds: tuple[int, ...]) -> list[tuple]:
+def sensitivity_specs(
+    seeds: tuple[int, ...], include_zmq: bool = False, sweeps: tuple[str, ...] | None = None
+) -> list[tuple]:
     specs = []
-    for sweep, (field, values) in SWEEPS.items():
+    for sweep in sweeps or tuple(SWEEPS):
+        field, values = SWEEPS[sweep]
         for value in values:
             for seed in seeds:
                 for backend in ECONOMY:
                     specs.append((backend, seed, sweep, value, {
                         "season": "summer", field: value,
+                    }))
+            if include_zmq and ZMQ_CHECK.get(sweep) == value:
+                specs.append(("cda_zmq", seeds[0], sweep, value, {
+                    "season": "summer", field: value,
+                }))
+        if sweep == WINTER_POINT[0]:
+            value = WINTER_POINT[1]
+            for seed in seeds:
+                for backend in ECONOMY:
+                    specs.append((backend, seed, sweep, value, {
+                        "season": "winter", "start_day_of_year": SEASON_DAYS["winter"],
+                        field: value,
                     }))
     return specs
 
@@ -316,8 +360,9 @@ def plot_seasons(summary: list[dict], path: Path) -> None:
 def plot_sensitivity(summary: list[dict], sweep: str, path: Path) -> None:
     """One factor against the P2P reduction in grid dependence.
 
-    The tariff sweep adds a second panel for the community saving in TL.
-    Reduction and lira do not share an axis.
+    The tariff sweep adds a second panel for the community saving in TL, a
+    behavior sweep one for the CDA match rate. Neither shares the
+    reduction's axis.
     """
     import matplotlib
 
@@ -335,9 +380,11 @@ def plot_sensitivity(summary: list[dict], sweep: str, path: Path) -> None:
     reduction = [_finite(row["dependence_reduction_pct_mean"]) for row in points]
     reduction_std = [_finite(row["dependence_reduction_pct_std"]) for row in points]
     tariff = sweep == "retail_tl"
-    fig, axes = plt.subplots(1, 2 if tariff else 1, figsize=(10 if tariff else 6.4, 4.2),
+    behavior = sweep in ZMQ_CHECK
+    two = tariff or behavior
+    fig, axes = plt.subplots(1, 2 if two else 1, figsize=(10 if two else 6.4, 4.2),
                              constrained_layout=True)
-    ax = axes[0] if tariff else axes
+    ax = axes[0] if two else axes
     ax.errorbar(xs, reduction, yerr=reduction_std, color=COLORS["cda"], marker="o",
                 linewidth=2, capsize=4)
     ax.set_xlabel(_axis_label(sweep))
@@ -352,6 +399,21 @@ def plot_sensitivity(summary: list[dict], sweep: str, path: Path) -> None:
         axes[1].set_xlabel(_axis_label(sweep))
         axes[1].set_ylabel("Community saving vs logging (TL / 3 days)")
         axes[1].set_title("Money kept inside the community")
+        _style(axes[1])
+    if behavior:
+        # A rate is nan without compatible volume; such a point is left out.
+        rates = [(x, float(row["match_rate_mean"]), float(row["match_rate_std"]))
+                 for x, row in zip(xs, points) if math.isfinite(float(row["match_rate_mean"]))]
+        axes[1].errorbar([r[0] for r in rates], [r[1] for r in rates],
+                         yerr=[r[2] for r in rates], color="#1baf7a", marker="s",
+                         linewidth=2, capsize=4)
+        axes[1].axhline(0.5, color="#52514e", linestyle="--", linewidth=1,
+                        label="criterion 3 threshold")
+        axes[1].set_ylim(0, 1.05)
+        axes[1].set_xlabel(_axis_label(sweep))
+        axes[1].set_ylabel("CDA match rate (local / compatible kWh)")
+        axes[1].set_title("How much of what could match did match")
+        axes[1].legend(frameon=False, loc="lower left")
         _style(axes[1])
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)
@@ -372,7 +434,68 @@ def _axis_label(sweep: str) -> str:
         "prosumer_share": "Prosumer share",
         "pv_kw": "PV peak (kW)",
         "retail_tl": "Retail price (TL/kWh)",
+        "trading_share": "Share of homes with a trading type",
+        "consumption_share": "Share of homes with a consumption type",
+        "margin": "Margin of the standard type (share of the band)",
     }[sweep]
+
+
+def plot_bills(summary: list[dict], path: Path) -> None:
+    """Mean bill per household of each type, baseline and P2P, summer.
+
+    One panel per axis, at that axis' widest share (``BILL_CELLS``). Which
+    homes get a type changes with the seed; a type's mean is over the seeds
+    that assigned it. Types no seed assigned are left out.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), constrained_layout=True)
+    width = 0.36
+    for ax, (axis, (sweep, value)) in zip(axes, BILL_CELLS.items()):
+        types = CONSUMPTION_TYPES if axis == "consumption" else TRADING_TYPES
+        cells = {backend: _cell(summary, sweep, value, "summer", backend) for backend in ECONOMY}
+        shown = [name for name in types
+                 if math.isfinite(float(cells["cda"][f"bill_{axis}_{name}_tl_mean"]))]
+        for index, backend in enumerate(ECONOMY):
+            means = [float(cells[backend][f"bill_{axis}_{name}_tl_mean"]) for name in shown]
+            stds = [float(cells[backend][f"bill_{axis}_{name}_tl_std"]) for name in shown]
+            positions = [i + (index - 0.5) * width for i in range(len(shown))]
+            ax.bar(positions, means, width=width, yerr=stds, capsize=4,
+                   color=COLORS[backend], label=backend, ecolor="#52514e")
+        ax.axhline(0, color="#52514e", linewidth=0.8)
+        ax.set_xticks(range(len(shown)), [name.replace("_", " ") for name in shown],
+                      rotation=20)
+        ax.set_ylabel("Bill per household (TL per run; < 0 = earned)")
+        ax.set_title(f"{axis.capitalize()} types, {sweep} {value}, summer")
+        ax.legend(frameon=False)
+        _style(ax)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def _find_cell(summary: list[dict], sweep: str, value, season: str, backend: str) -> dict | None:
+    try:
+        return _cell(summary, sweep, value, season, backend)
+    except KeyError:
+        return None
+
+
+def _match_text(rows: list[dict], summary: list[dict], sweep: str, value, season: str) -> str:
+    """Mean match rate ± std of a cda cell and its worst step over all seeds."""
+    cell = _find_cell(summary, sweep, value, season, "cda")
+    if cell is None:
+        return "koşulmadı"
+    worst = [float(row["min_step_match_rate"]) for row in rows
+             if row["backend"] == "cda" and not row.get("error") and row["sweep"] == sweep
+             and str(row["sweep_value"]) == str(value) and row["season"] == season
+             and math.isfinite(float(row["min_step_match_rate"]))]
+    worst_text = f"{min(worst):.3f}" if worst else "yok"
+    return (f"{cell['match_rate_mean']:.3f} ± {cell['match_rate_std']:.3f} "
+            f"(n={cell['n_seeds']}), en kötü adım {worst_text}")
 
 
 def _cell(summary: list[dict], sweep: str, value, season: str, backend: str) -> dict:
@@ -399,6 +522,9 @@ def write_evidence(rows: list[dict], summary: list[dict], path: Path, profiles: 
                 f"± {cell['dependence_reduction_pct_std']:.1f} "
                 f"(n={cell['n_seeds']})")
 
+    types_off = _match_text(rows, summary, "season", "summer", "summer")
+    types_on = _match_text(rows, summary, "trading_share", 0.2, "summer")
+    run = economy[0] if economy else {}
     source = profiles or "synthetic (SoC price and battery share; margins 0.25 still fully cross)"
     lines = [
         "# PSD 9.1 kanıt tablosu",
@@ -408,6 +534,7 @@ def write_evidence(rows: list[dict], summary: list[dict], path: Path, profiles: 
         "her alış her satışı keser. Pay, piyasaya kalan kWh'yi değiştirir.",
         "Sentetik koşuda seed profil gürültüsünü de değiştirir. CSV koşuda enerji serisi "
         "dosyadan gelir; seed yalnız Mesa aktivasyon sırasını değiştirir.",
+        f"Koşu ortamı: {run.get('platform', '?')}, Python {run.get('python', '?')}.",
         "",
         "| Kriter | Ölçülen | Kanıt |",
         "| --- | --- | --- |",
@@ -415,7 +542,9 @@ def write_evidence(rows: list[dict], summary: list[dict], path: Path, profiles: 
         f"{balance:.2e} kWh, kısıt ihlali {violations} | `tests/test_model.py`, `tests/test_physics.py`, `runs.csv` |",
         f"| 2. İletişim: kayıpsız değişim | `cda_zmq` satırlarında kayıp {loss}; "
         f"onay `cda` ile aynı fatura: {zmq_match} | `tests/test_comm_network.py`, `tests/test_zmq_market.py`, `tests/test_perf_scale.py` |",
-        f"| 3. CDA: işlem kaydı ve kopya eşitliği | `cda_zmq` = `cda` (işlem ve fatura): {zmq_match} | `tests/test_cda.py`, `tests/test_zmq_market.py` |",
+        f"| 3. CDA: işlem kaydı ve kopya eşitliği | `cda_zmq` = `cda` (işlem ve fatura): {zmq_match}. "
+        f"Eşleşme oranı (yerel / uyumlu kWh, eşik 0,5): tipler kapalı {types_off}; "
+        f"`trading_share` 0,2 {types_on} | `tests/test_cda.py`, `tests/test_zmq_market.py`, `tests/test_metrics.py` |",
         f"| 4. SimPy: kısıt ihlali 0, saatler birlikte | Kısıt ihlali {violations} | `tests/test_physics.py`, `tests/test_perf_scale.py` |",
         f"| 5. Performans: baseline'a göre şebeke bağımlılığı | Yaz {reduction('summer')}; "
         f"kış {reduction('winter')}. Hız tablosu Faz 5 `perf_scale` (README) | `summary.csv`, `experiments/perf_scale.py` |",
@@ -440,6 +569,8 @@ def plot_all(summary: list[dict], directory: Path) -> None:
     for sweep in SWEEPS:
         if any(row["sweep"] == sweep for row in summary):
             plot_sensitivity(summary, sweep, directory / f"sensitivity_{sweep}.png")
+    if all(_find_cell(summary, *cell, "summer", "cda") for cell in BILL_CELLS.values()):
+        plot_bills(summary, directory / "behavior_bills.png")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -452,6 +583,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--winter-start")
     parser.add_argument("--skip-sensitivity", action="store_true")
     parser.add_argument("--skip-zmq", action="store_true")
+    parser.add_argument("--sweeps", nargs="+", choices=list(SWEEPS), default=list(SWEEPS),
+                        help="sensitivity sweeps to run (default: all)")
     parser.add_argument("--out", type=Path, default=RESULTS_DIR)
     args = parser.parse_args(argv)
 
@@ -468,7 +601,8 @@ def main(argv: list[str] | None = None) -> int:
         run_group(rows, specs, days=args.days, profiles=args.profiles, start=windows[season])
     if not args.skip_sensitivity:
         run_group(
-            rows, sensitivity_specs(tuple(args.sensitivity_seeds)),
+            rows,
+            sensitivity_specs(tuple(args.sensitivity_seeds), not args.skip_zmq, tuple(args.sweeps)),
             days=args.days, profiles=args.profiles, start=windows["summer"],
         )
 

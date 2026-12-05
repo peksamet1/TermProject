@@ -3,7 +3,7 @@
 import pytest
 
 from microgrid.agents.battery import Battery
-from microgrid.config import SimulationConfig
+from microgrid.config import BehaviorConfig, SimulationConfig
 from microgrid.model import MicrogridModel
 from microgrid.physics import PhysicalSimulator, SyncError
 
@@ -84,15 +84,21 @@ def test_out_of_order_slot_is_a_sync_error():
 # --- Model integration ----------------------------------------------------
 
 
+@pytest.mark.parametrize("night_sellers", [False, True])
 @pytest.mark.parametrize("backend", ["cda", "logging", "cda_zmq"])
-def test_model_physical_balance_and_clocks(backend):
+def test_model_physical_balance_and_clocks(backend, night_sellers):
     """gen - cons - applied battery flow = export - import (+ dust).
 
     Grid totals include the battery fallback, so a shortfall needs no slack.
 
     The battery ledger check catches a battery applied twice or not at all.
+    Night sellers discharge with no deficit of their own: the same must hold.
     """
     config = SimulationConfig(market_backend=backend)
+    if night_sellers:
+        config.behavior = BehaviorConfig(
+            trading_share=1.0, trading_weights={"night_seller": 1.0}
+        )
     with MicrogridModel(config=config) as model:
         slot = model.physics.slot_minutes
         for _ in range(config.steps_per_day):
@@ -192,3 +198,74 @@ def test_no_fade_means_no_fallback():
         model.run(config.steps_per_day)
         df = model.datacollector.get_model_vars_dataframe()
         assert df["FallbackImport"].sum() == df["FallbackExport"].sum() == 0.0
+
+
+NIGHT_SELLERS = dict(trading_share=1.0, trading_weights={"night_seller": 1.0})
+
+
+def test_night_seller_charge_shortfall_is_exported():
+    """Night sellers store their whole surplus up to soc_max; heavy fade then
+    clips the last kWh inside the slot, which is exported at feed-in."""
+    config = SimulationConfig(
+        market_backend="logging", num_days=1, behavior=BehaviorConfig(**NIGHT_SELLERS)
+    )
+    config.battery.fade_per_cycle = 0.05
+    with MicrogridModel(config=config) as model:
+        model.run()
+        df = model.datacollector.get_model_vars_dataframe()
+    assert df["FallbackExport"].sum() > 0
+    assert df["FallbackImport"].sum() == 0.0
+    assert df["ConstraintViolations"].sum() == 0
+
+
+def test_night_seller_discharge_shortfall_is_bought_at_retail(monkeypatch):
+    """Capacity fade cannot starve a discharge (a smaller battery lowers the
+    soc_min floor too), so the slot is made to deliver half of every
+    discharge. Energy the night seller sold but could not deliver is then
+    imported at the retail tariff."""
+    original = Battery.discharge
+    monkeypatch.setattr(
+        Battery, "discharge", lambda self, kwh, hours=None: original(self, kwh / 2, hours)
+    )
+    config = SimulationConfig(
+        market_backend="cda", num_days=1, behavior=BehaviorConfig(**NIGHT_SELLERS)
+    )
+    tariff = config.tariff
+    with MicrogridModel(config=config) as model:
+        seen = 0.0
+        for _ in range(config.steps_per_day):
+            cash_before = {a.unique_id: a.cash_tl for a in model.agents}
+            model.step()
+            short = sum(
+                a.battery_shortfall_kwh for a in model.agents if a.battery_flow_kwh < 0
+            )
+            assert model.fallback_import_kwh == pytest.approx(short, abs=1e-12)
+            seen += short
+            for agent in model.agents:
+                if agent.battery_flow_kwh < 0 and agent.battery_shortfall_kwh > 0:
+                    # Cash = market settlement - retail x shortfall; check the
+                    # retail part by undoing the market side.
+                    market_cash = _market_cash(model, agent, tariff)
+                    paid = agent.cash_tl - cash_before[agent.unique_id]
+                    assert paid == pytest.approx(
+                        market_cash - tariff.retail_tl_per_kwh * agent.battery_shortfall_kwh,
+                        abs=1e-9,
+                    )
+        assert seen > 0
+
+
+def _market_cash(model, agent, tariff) -> float:
+    """What the market settlement alone paid ``agent`` this step."""
+    step = model.current_step - 1
+    cash = matched_buy = matched_sell = 0.0
+    for trade in model.market.trades_at(step):
+        value = trade.quantity_kwh * trade.price_tl_per_kwh
+        if trade.buyer_id == agent.unique_id:
+            cash -= value
+            matched_buy += trade.quantity_kwh
+        if trade.seller_id == agent.unique_id:
+            cash += value
+            matched_sell += trade.quantity_kwh
+    cash -= max(0.0, max(0.0, -agent.residual_kwh) - matched_buy) * tariff.retail_tl_per_kwh
+    cash += max(0.0, max(0.0, agent.residual_kwh) - matched_sell) * tariff.feed_in_tl_per_kwh
+    return cash

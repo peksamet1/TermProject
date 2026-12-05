@@ -18,6 +18,20 @@ Definitions (Architecture 8, row 5):
 - Community cost (TL) = what all households paid in total: - sum of final
   ``cash_tl``. Local trades move money inside the community and cancel out,
   so only grid flows change it.
+- Compatible volume (kWh, per step) = the most any pairing of that step's
+  orders could match, where a bid may meet every ask priced at or below it.
+  Not the volume of a uniform-price clearing (bids high to low against asks
+  low to high while they cross): that can be lower, and the pay-as-midpoint
+  CDA can beat it (bids 3.0 / 1.5 and asks 1.0 / 2.0 clear 1 kWh at one
+  price, 2 kWh as 3.0-2.0 and 1.5-1.0), so it would not bound the rate.
+- Match rate = sum of local kWh / sum of compatible kWh over the run;
+  ``min_step_match_rate`` is the lowest per-step ratio among steps with
+  compatible volume (Architecture 8, criterion 3: above 0.5 in every step).
+  The rate is at most 1. The CDA matches orders as they arrive, so it can
+  stay below 1: that is a finding, not a bug. With the behavior types off
+  every bid is above every ask and the rate is 1.
+- Bill per type (TL) = mean final ``-cash_tl`` of the households of one
+  consumption type or one trading type; nan when no household has it.
 
 Energy balance: residuals below ``min_order_kwh`` send no order ("dust") but
 are still paid at the grid tariff. With them taken out, every step must
@@ -34,6 +48,8 @@ import pandas as pd
 
 from microgrid.agents.household import HouseholdState
 from microgrid.comm.node import percentile
+from microgrid.config import CONSUMPTION_TYPES, TRADING_TYPES
+from microgrid.market.base import Order, OrderSide
 
 STAGES = ("agents", "market", "physics", "collect")
 # Model method of each stage (see MicrogridModel.step).
@@ -99,6 +115,78 @@ def balance_error_kwh(model_df: pd.DataFrame, agent_df: pd.DataFrame) -> float:
     return float(abs(error).max()) if len(error) else 0.0
 
 
+def compatible_kwh(orders: list[Order]) -> float:
+    """Most volume any pairing of ``orders`` could match (kWh).
+
+    Asks go from the highest price down. A bid that can pay an ask can pay
+    every cheaper one too, so the bids eligible for the current ask only
+    grow: fill each ask from that pool and the total is the maximum.
+    """
+    bids = sorted(
+        ((o.price_tl_per_kwh, o.quantity_kwh) for o in orders if o.side is OrderSide.BUY),
+        reverse=True,
+    )
+    asks = sorted(
+        ((o.price_tl_per_kwh, o.quantity_kwh) for o in orders if o.side is OrderSide.SELL),
+        reverse=True,
+    )
+    total = pool = 0.0
+    i = 0
+    for price, qty in asks:
+        while i < len(bids) and bids[i][0] >= price:
+            pool += bids[i][1]
+            i += 1
+        filled = min(qty, pool)
+        total += filled
+        pool -= filled
+    return total
+
+
+def match_rate(model_df: pd.DataFrame) -> float:
+    """Local kWh / compatible kWh over the run; nan without compatible volume."""
+    compatible = model_df["CompatibleKwh"].sum()
+    return float(model_df["LocalTradedKwh"].sum() / compatible) if compatible > 0 else math.nan
+
+
+def min_step_match_rate(model_df: pd.DataFrame) -> float:
+    """Lowest per-step local / compatible kWh; nan if no step had compatible volume."""
+    steps = model_df[model_df["CompatibleKwh"] > 0]
+    if steps.empty:
+        return math.nan
+    return float((steps["LocalTradedKwh"] / steps["CompatibleKwh"]).min())
+
+
+def bills_by_type(agent_df: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """Mean bill per household (TL) of each consumption and trading type.
+
+    Keys: ``"consumption"`` and ``"trading"``, then the type name. Only types
+    some household has appear.
+    """
+    last_step = agent_df.index.get_level_values("Step").max()
+    final = agent_df.xs(last_step, level="Step")
+    bill = -final["CashTL"]
+    return {
+        "consumption": bill.groupby(final["ConsumptionType"]).mean().to_dict(),
+        "trading": bill.groupby(final["TradingType"]).mean().to_dict(),
+    }
+
+
+_BILL_AXES = (("consumption", CONSUMPTION_TYPES), ("trading", TRADING_TYPES))
+# Every type has a column, so the columns are the same in every run.
+BILL_KPIS = tuple(f"bill_{axis}_{name}_tl" for axis, types in _BILL_AXES for name in types)
+
+
+def bill_kpis(agent_df: pd.DataFrame) -> dict[str, float]:
+    """``bills_by_type`` flattened to the ``BILL_KPIS`` columns; nan for a
+    type no household has."""
+    bills = bills_by_type(agent_df)
+    return {
+        f"bill_{axis}_{name}_tl": float(bills[axis].get(name, math.nan))
+        for axis, types in _BILL_AXES
+        for name in types
+    }
+
+
 def run_kpis(model) -> dict[str, float | int | None]:
     """All KPIs of a finished ``MicrogridModel`` run, as one flat dict."""
     model_df = model.datacollector.get_model_vars_dataframe()
@@ -122,7 +210,10 @@ def run_kpis(model) -> dict[str, float | int | None]:
         "fallback_export_kwh": float(model_df["FallbackExport"].sum()),
         "fade_loss_kwh": float(model_df["BatteryFadeLoss"].sum()),
         "balance_error_kwh": balance_error_kwh(model_df, agent_df),
+        "match_rate": match_rate(model_df),
+        "min_step_match_rate": min_step_match_rate(model_df),
     }
+    out.update(bill_kpis(agent_df))
     out.update(comm_kpis(model.market))
     return out
 
