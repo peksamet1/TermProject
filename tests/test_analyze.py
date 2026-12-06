@@ -252,6 +252,7 @@ def test_main_one_seed_runs_the_behavior_sweeps(tmp_path):
 # downloaded separately (data/README.md) and are not needed here.
 
 import json  # noqa: E402
+import zipfile  # noqa: E402
 
 import numpy as np  # noqa: E402
 
@@ -350,16 +351,26 @@ def test_synthetic_day_is_the_standard_home():
     assert int(day.iloc[4:12].idxmax()) == 7 and int(day.iloc[15:24].idxmax()) == 20
 
 
+def _epias_dir(tmp_path: Path) -> Path:
+    folder = tmp_path / "epias"
+    folder.mkdir()
+    evening = np.r_[np.full(18, 0.5 / 18), np.full(6, 0.5 / 6)]  # not flat: a flat day has no correlation
+    _fake_epias(folder / "07-2021_Agirliklandirilmis_Profil_Katsayilari.xlsx", {"A DAĞITIM": evening})
+    return folder
+
+
 def test_validate_main_writes_the_bundle(tmp_path):
     out = tmp_path / "out"
     code = validate.main([
         "--pvgis", str(_fake_pvgis(tmp_path / "pv.json")),
         "--pvgis-horizontal", str(tmp_path / "no_horizontal.json"),  # missing: skipped
         "--opsd", str(_fake_opsd(tmp_path / "opsd.csv")),
+        "--epias-dir", str(_epias_dir(tmp_path)), "--whatif-days", "1",
         "--seeds", "42", "--out", str(out),
     ])
     assert code == 0
-    for name in ("pv_monthly.csv", "pv_years.csv", "load_shape.csv", "load_homes.csv", "pv.png", "load.png", "summary.md"):
+    for name in ("pv_monthly.csv", "pv_years.csv", "load_shape.csv", "load_homes.csv", "pv.png", "load.png",
+                 "epias_shape.csv", "epias.png", "whatif_runs.csv", "summary.md"):
         assert (out / name).is_file(), name
     monthly = pd.read_csv(out / "pv_monthly.csv")
     assert monthly["pvgis_kwh_per_kwp_day"].to_numpy() == pytest.approx([3.0] * 12)
@@ -372,3 +383,74 @@ def test_validate_main_says_where_the_data_comes_from(tmp_path, capsys):
     with pytest.raises(SystemExit):
         validate.main(["--pvgis", str(tmp_path / "missing.json"), "--out", str(tmp_path)])
     assert "data/README.md" in capsys.readouterr().err
+
+
+def _fake_epias(path: Path, shares: dict) -> Path:
+    """A two-day EPİAŞ workbook: ``shares[org]`` is the 24-hour shape of
+    every day for the single-time residential group. A three-time row and an
+    industrial row must be skipped."""
+    strings = ["DONEM", "ORG_ID", "ORG_AD", "PROFIL_ABONE_GRUP_ID", "PROFIL_ABONE_GRUP", "OKUMA_TIP_ID",
+               "OKUMA_TIP", "SAAT", "CARPAN", "Mesken - AG", "Tek Zamanlı", "Üç Zamanlı", "Sanayi-AG", *shares]
+    idx = {s: i for i, s in enumerate(strings)}
+
+    def cell(ref, value, text=False):
+        return f'<c r="{ref}" t="s"><v>{idx[value]}</v></c>' if text else f'<c r="{ref}"><v>{value}</v></c>'
+
+    rows = ["<row>" + "".join(cell(f"{c}1", h, True) for c, h in zip("ABCDEFGHI", strings[:9])) + "</row>"]
+    start = 44378.0  # 2021-07-01 as an Excel date
+    for org, shape in shares.items():
+        for day in range(2):
+            for hour in range(24):
+                for group, reading, value in (("Mesken - AG", "Tek Zamanlı", shape[hour] / 2),
+                                              ("Mesken - AG", "Üç Zamanlı", 1.0), ("Sanayi-AG", "Tek Zamanlı", 1.0)):
+                    rows.append("<row>" + "".join([
+                        cell("A", start), cell("B", 1), cell("C", org, True), cell("D", 1), cell("E", group, True),
+                        cell("F", 1), cell("G", reading, True), cell("H", start + day + hour / 24), cell("I", value),
+                    ]) + "</row>")
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    with zipfile.ZipFile(path, "w") as book:
+        book.writestr("xl/sharedStrings.xml", f"<sst {ns}>" + "".join(f"<si><t>{s}</t></si>" for s in strings) + "</sst>")
+        book.writestr("xl/worksheets/sheet1.xml", f"<worksheet {ns}><sheetData>{''.join(rows)}</sheetData></worksheet>")
+    return path
+
+
+def test_epias_reads_the_single_time_residential_shares(tmp_path):
+    flat = np.full(24, 1 / 24)
+    evening = np.r_[np.full(18, 0.5 / 18), np.full(6, 0.5 / 6)]
+    path = _fake_epias(tmp_path / "07-2021_Agirliklandirilmis_Profil_Katsayilari.xlsx",
+                       {"A DAĞITIM": flat, validate.ISTANBUL_ORGS[0]: evening})
+    frame = validate.read_epias(path)
+    assert set(frame["org"]) == {"A DAĞITIM", validate.ISTANBUL_ORGS[0]}
+    assert len(frame) == 2 * 2 * 24  # three-time and industrial rows skipped
+    assert frame.groupby("org")["coef"].sum().to_numpy() == pytest.approx([1.0, 1.0])
+    assert frame["time"].min() == pd.Timestamp("2021-07-01 00:00") and frame["time"].dt.minute.eq(0).all()
+    assert validate.epias_shape(frame) == pytest.approx((flat + evening) / 2)
+    assert validate.epias_shape(frame, validate.ISTANBUL_ORGS) == pytest.approx(evening)
+    table = validate.epias_comparison([path])
+    assert list(table["region"]) == ["turkey", "istanbul"] and set(table["month"]) == {7}
+
+
+def test_load_fit_finds_a_shape_the_knobs_can_make():
+    """A target made by a behavior on the search grid comes back exactly;
+    the scale keeps the standard home's daily energy."""
+    target_behavior = validate.ConsumptionBehavior(
+        morning_peak_factor=0.5, evening_peak_factor=0.25, window_start_hour=10.0,
+        window_end_hour=18.0, window_factor=1.5)
+    day = validate.synthetic_load_day(target_behavior).to_numpy()
+    fitted, fit = validate.fit_load_shape(day / day.sum())
+    assert fit["mean_abs_diff_pp"] == pytest.approx(0.0, abs=1e-9)
+    assert validate.synthetic_load_day(fitted).sum() == pytest.approx(validate.synthetic_load_day().sum())
+
+
+def test_whatif_scales_pv_and_reproduces_the_model_run():
+    """Without EPİAŞ only the model and PV scenarios run; the model scenario
+    is a plain Phase 6 run, so it repeats exactly."""
+    monthly = pd.DataFrame({"pvgis_kwh_per_kwp_day": [1.0] * 12, "synthetic_kwh_per_kwp_day": [2.0] * 12})
+    runs, settings = validate.whatif(monthly, None, seeds=(42,), days=1)
+    assert set(runs["scenario"]) == {"model", "pv_pvgis"}
+    assert settings["summer"]["pv_ratio"] == pytest.approx(0.5) and settings["summer"]["load"] is None
+    again, _ = validate.whatif(monthly, None, seeds=(42,), days=1)
+    assert runs.equals(again)
+    summer = runs[runs["season"] == "summer"].set_index("scenario")
+    # Half the PV: less local trade in summer.
+    assert summer.loc["pv_pvgis", "local_kwh"] < summer.loc["model", "local_kwh"]
