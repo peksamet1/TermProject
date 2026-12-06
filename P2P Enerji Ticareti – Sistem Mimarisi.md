@@ -221,7 +221,7 @@ requirements.txt
 | Görselleştirme | Matplotlib, Plotly | ikisi de `requirements.txt`'te |
 | Sürüm kontrolü | Git, GitHub | `peksamet1/TermProject` |
 | Dokümantasyon | Google Drive, Google Docs |  |
-| Test | pytest | 461 test + 6 yavaş test (`pytest -m slow`); 7 Aralık 2026, `calibration` dalı, Python 3.13.1. `tests/test_web.py` ayrıca Node ister (v24.7.0 ile koşuldu) |
+| Test | pytest | 465 test + 6 yavaş test (`pytest -m slow`); 7 Aralık 2026, `edge-cases` dalı, Python 3.13.1. `tests/test_web.py` ayrıca Node ister (v24.7.0 ile koşuldu) |
 
 ## 8. Başarı metrikleri
 

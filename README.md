@@ -371,6 +371,17 @@ TL'yi değiştirir. Koşul: 7 Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1.
 - **Tip parametreleri hâlâ varsayım** (`night_shift` kayması, `home_office`,
   `ev_owner`, fiyat tipleri); yalnızca `low_usage` bir kaynağa dayanır, o da
   Avrupa verisi.
+- **Batarya payı göreli doluluğa bakar, büyük bataryada bağımlılık artar.**
+  Batarya, açığın "doluluk × açık" kadarını karşılar (`strategy.battery_target`).
+  Çok büyük bir batarya orta dolulukta kalır ve içinde bol enerji varken açığın
+  yalnızca yarısını karşılar. Baseline bağımlılığı (`logging`, 10 ajan, 3 gün,
+  yaz, seed 42–46) kapasiteye göre: 2 kWh %50.4, 5 kWh %45.3, 10 kWh %43.1,
+  13.5 kWh %42.9, 20 kWh %43.2, 30 kWh %44.1, 50 kWh %45.6, 100 kWh %47.7,
+  200 kWh %49.0. Ev bataryası aralığında (5–20 kWh) etkisi küçüktür; 30
+  kWh'nin üstündeki sonuçlar gerçekçi değildir. Kural değiştirilmedi (karar:
+  Erol, 7 Aralık 2026). Model Doğrulama Planı, Aşama 4.
+- **Bataryasız prosumer yok.** Python modelinde her prosumer'a batarya verilir;
+  0 kWh reddedilir. Web sayfası bataryasız prosumer'a izin verir.
 - **Gerçek veri koşusu ve Faz 5 performans tablosu kalibrasyondan öncedir**
   (yukarıda belirtildi); gerçek profil hattı tüketimi 6.6 kWh/gün'e ölçekler.
 
@@ -891,6 +902,9 @@ SoC değil.
   (çift uygulamayı yakalar), Mesa-SimPy saat kontrolü; üç backend'de
 - `test_timeseries.py` — CSV okuma, i mod k eşleme, başa sarma, hatalı veri, iki kaynakla enerji korunumu
 - `test_real_data.py` — sahte Ausgrid/PVGIS dosyalarıyla dönüşüm (30→15 dk enerji korunur, ölçek, mevsim kaydırma)
+- Uç durumlar (`test_model.py`): güneş yokken yerel ticaret 0 ve bağımlılık
+  baseline'a eşit; bant 0'da enerji aynı, tasarruf 0; yalnızca consumer'lı
+  toplulukta ticaret 0; 0 kWh batarya reddedilir
 - Kalibrasyon (`test_profiles.py`, `test_model.py`, `test_analyze.py`): EPİAŞ tablosu (12 × 24, ay toplamı 1)
   ve `validate.py`'nin ürettiği metinle aynılığı; günlük enerji her ay ve kaymada 6.89; etkinlikler günün
   enerjisini korur, ortalaması eğridir, çağrı sırasına ve ortak `model.rng`'ye bağlı değildir; ev başına
