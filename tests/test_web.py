@@ -34,6 +34,7 @@ from microgrid.config import (
     TRADING_TYPES,
     BehaviorConfig,
     SimulationConfig,
+    TariffConfig,
 )
 from microgrid.market.base import Order, OrderSide
 from microgrid.metrics import compatible_kwh, run_kpis
@@ -55,7 +56,7 @@ ENGINE_NAMES = (
     "simulate", "assignBehaviors", "CONSUMPTION_TYPES", "TRADING_TYPES",
     "SELLER_TRADING_TYPES", "BATTERY_TRADING_TYPES", "BEHAVIOR_WEIGHTS", "loadSeries",
     "kpis", "compatibleKwh", "EPIAS_ISTANBUL_HOURLY_SHARE", "DAILY_KWH", "DEFAULT_MONTH",
-    "HOME_SPREAD", "homeDraws",
+    "HOME_SPREAD", "homeDraws", "solarSeries", "KWH_PER_KWP", "MEAN_CLOUD",
 )
 RUNNER = r"""
 const fs = require("fs");
@@ -337,6 +338,48 @@ def test_type_tables_match_config_py(tmp_path):
     assert tables["weights"] == {
         "consumption": default.consumption_weights, "trading": default.trading_weights,
     }
+
+
+def test_pv_constants_match_python(tmp_path):
+    """The monthly PV table and the cloud mean are copies of solar.py."""
+    from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY, mean_cloud_factor
+
+    page = _engine("return { table: engine.KWH_PER_KWP, cloud: engine.MEAN_CLOUD };", tmp_path)["value"]
+    assert page["table"] == list(ISTANBUL_KWH_PER_KWP_DAY)
+    assert page["cloud"] == mean_cloud_factor(0.15)
+
+
+class _CenterRng:
+    """normal() returns its mean: the cloud factor is 0.9 on both sides."""
+
+    def normal(self, loc, scale):
+        return loc
+
+
+@pytest.mark.parametrize("start_day", [172, 365])
+def test_pv_curve_matches_python(start_day, tmp_path):
+    """Two days (from 31 December the month changes), cloud factor fixed at
+    its centre: the page's PV series against SolarProfile, 1e-12."""
+    from microgrid.profiles.solar import SolarProfile
+
+    profile = SolarProfile(peak_kw=5.0, step_hours=0.25, steps_per_day=96, rng=_CenterRng(),
+                           start_day_of_year=start_day)
+    python = [profile.energy_at(t) for t in range(192)]
+    page = _engine(
+        "const rng = { normal: (m) => m };"
+        "return Array.from(engine.solarSeries(5, { stepsPerDay: 96, startDay: input.day }, rng, 192));",
+        tmp_path, day=start_day,
+    )["value"]
+    assert page == pytest.approx(python, abs=1e-12, rel=1e-12)
+
+
+def test_default_tariff_matches_config_py():
+    """The page's default scenario and its input fields use TariffConfig."""
+    tariff = TariffConfig()
+    html = PAGE.read_text(encoding="utf-8")
+    assert f"feedIn: {tariff.feed_in_tl_per_kwh:g}, retail: {tariff.retail_tl_per_kwh:g}," in html
+    assert f'id="c-retail" type="number" step="0.01" min="0" value="{tariff.retail_tl_per_kwh:.2f}"' in html
+    assert f'id="c-feed" type="number" step="0.05" min="0" value="{tariff.feed_in_tl_per_kwh:.2f}"' in html
 
 
 def test_load_constants_match_python(tmp_path):

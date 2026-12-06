@@ -283,7 +283,7 @@ details.more summary:hover { color: var(--ink); }
       <div class="group">
         <label class="f">Mevsim<select id="m-season"><option value="172">Yaz · 21 Haziran</option><option value="80">İlkbahar · 21 Mart</option><option value="264">Sonbahar · 21 Eylül</option><option value="355">Kış · 21 Aralık</option><option value="custom" hidden>Özel gün</option></select></label>
         <label class="f">Gün sayısı <output id="o-days"></output><input type="range" id="m-days" min="1" max="7" step="1"></label>
-        <label class="f">Perakende · ₺/kWh <output id="o-retail"></output><input type="range" id="m-retail" min="1.5" max="8" step="0.1"></label>
+        <label class="f">Perakende · ₺/kWh <output id="o-retail"></output><input type="range" id="m-retail" min="1.5" max="8" step="0.01"></label>
         <label class="f">Geri alım · ₺/kWh <output id="o-feed"></output><input type="range" id="m-feed" min="0" max="3" step="0.05"></label>
         <label class="f">Seed<input type="number" id="m-seed"></label>
       </div>
@@ -455,7 +455,7 @@ details.more summary:hover { color: var(--ink); }
           <label class="f">Başlangıç günü (1–365)<input id="c-start" type="number" min="1" max="365" value="172"></label>
           <label class="f">Seed<input id="c-seed" type="number" value="42"></label>
           <label class="f">Geri alım (₺/kWh)<input id="c-feed" type="number" step="0.05" min="0" value="1.20"></label>
-          <label class="f">Perakende (₺/kWh)<input id="c-retail" type="number" step="0.05" min="0" value="3.50"></label>
+          <label class="f">Perakende (₺/kWh)<input id="c-retail" type="number" step="0.01" min="0" value="3.24"></label>
           <label class="f">Satış marjı · standart evler (0–1)<input id="c-sm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
           <label class="f">Alış marjı · standart evler (0–1)<input id="c-bm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
         </div>
@@ -533,7 +533,10 @@ function makeRng(seed) {
 function hashStr(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 /* ================= Energy profiles (port of microgrid/profiles) ================= */
-const KWH_PER_KWP = [1.8, 2.4, 3.4, 4.6, 5.7, 6.4, 6.6, 5.9, 4.6, 3.2, 2.1, 1.4];
+/* Copies of solar.py: ISTANBUL_KWH_PER_KWP_DAY (PVGIS 2005-2023, 30 deg) and
+   mean_cloud_factor(0.15), the mean of the clipped cloud factor. */
+const KWH_PER_KWP = [2.00, 2.54, 3.39, 4.39, 4.80, 5.10, 5.41, 5.17, 4.31, 3.16, 2.42, 1.90];
+const MEAN_CLOUD = 0.8773320983945045;
 const DIM = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
 function dayLength(doy) { const dec = (23.44 * Math.PI / 180) * Math.sin(2 * Math.PI * (284 + doy) / 365); const c = clamp(-Math.tan(41 * Math.PI / 180) * Math.tan(dec), -1, 1); return 2 * (Math.acos(c) * 180 / Math.PI) / 15; }
@@ -544,7 +547,7 @@ function solarSeries(kwp, cfg, rng, T) {
   for (let t = 0; t < T; t++) {
     const doy = ((cfg.startDay - 1 + Math.floor(t / spd)) % 365) + 1;
     const L = dayLength(doy), sr = 13 - L / 2, ss = 13 + L / 2;
-    const peak = KWH_PER_KWP[monthOf(doy)] * kwp / (L * 2 / Math.PI) / 0.9;
+    const peak = KWH_PER_KWP[monthOf(doy)] * kwp / (L * 2 / Math.PI) / MEAN_CLOUD;
     const hour = (t % spd) * h;
     if (!(sr < hour && hour < ss)) continue;
     const cloud = clamp(rng.normal(0.9, 0.15), 0.2, 1);
@@ -988,7 +991,7 @@ function kpis(run) {
 /* ================= ENGINE END ================= */
 
 /* ================= Scenarios ================= */
-const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.5, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
+const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.24, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
   batt: { maxChargeKw: 5, maxDischargeKw: 5, rte: 0.9, socMin: 0.1, socMax: 0.95, initSoc: 0.5, fade: 5e-5 },
   behavior: { consumptionShare: 0, tradingShare: 0 } });
 /* Shares outside [0, 1] or missing (older scenarios) become 0..1 / 0. */
