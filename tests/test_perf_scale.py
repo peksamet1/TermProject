@@ -73,7 +73,12 @@ def test_p2p_reduces_dependence_and_cost(ten_agent_rows):
         row = ten_agent_rows[backend]
         assert row["dependence_reduction_pct"] > 0
         assert row["cost_saving_tl"] > 0
-        assert row["dependence_reduction_pct"] == ten_agent_rows["cda"]["dependence_reduction_pct"]
+        # Same trades in the same order, but cda adds the volume up match by
+        # match and cda_zmq from the confirmed trades at the end, so the last
+        # bit may differ.
+        assert row["dependence_reduction_pct"] == pytest.approx(
+            ten_agent_rows["cda"]["dependence_reduction_pct"], rel=1e-12
+        )
 
 
 def test_a_failed_run_is_a_row_not_a_crash(monkeypatch):

@@ -345,10 +345,31 @@ def test_opsd_consumption_from_cumulative_meters(tmp_path):
 
 
 def test_synthetic_day_is_the_standard_home():
-    day = validate.synthetic_load_day()
-    assert len(day) == 24
-    assert day.sum() == pytest.approx(6.55, abs=0.01)  # README: ~6.6 kWh/day
-    assert int(day.iloc[4:12].idxmax()) == 7 and int(day.iloc[15:24].idxmax()) == 20
+    """The standard day of a month is the EPİAŞ Istanbul curve of that month
+    times the average daily energy (Kalibrasyon Planı, Aşama 3)."""
+    from microgrid.profiles.consumption import DAILY_KWH, EPIAS_ISTANBUL_HOURLY_SHARE
+
+    for month in (0, 6):
+        day = validate.synthetic_load_day(month=month)
+        assert len(day) == 24
+        assert day.sum() == pytest.approx(DAILY_KWH)
+        row = np.array(EPIAS_ISTANBUL_HOURLY_SHARE[month])
+        assert day.to_numpy() == pytest.approx(DAILY_KWH * row / row.sum())
+    assert validate.synthetic_shares([1, 7]) == pytest.approx(
+        (validate.synthetic_load_day(month=0) / DAILY_KWH + validate.synthetic_load_day(month=6) / DAILY_KWH) / 2)
+
+
+def test_community_mean_stays_on_the_curve_and_homes_spread():
+    """The model's homes, averaged, give back the EPİAŞ curve; one home is
+    far peakier than the curve; the daily energy spreads as configured."""
+    # 300 homes, one day each, keep the test fast; the mean is still noisy
+    # (correlation ~0.95; 1000 homes, the script's default, give ~0.99).
+    community = validate.community_check(homes=300)
+    assert list(community["month"]) == list(validate.MONTHS)
+    assert (community["correlation"] > 0.9).all()
+    assert (community["midday_diff_pp"].abs() < 1.0).all()
+    assert (community["home_peak_to_mean"] > 2 * community["table_peak_to_mean"]).all()
+    assert community["daily_kwh_cv"].iloc[0] == pytest.approx(0.3, abs=0.06)
 
 
 def _epias_dir(tmp_path: Path) -> Path:
@@ -365,12 +386,12 @@ def test_validate_main_writes_the_bundle(tmp_path):
         "--pvgis", str(_fake_pvgis(tmp_path / "pv.json")),
         "--pvgis-horizontal", str(tmp_path / "no_horizontal.json"),  # missing: skipped
         "--opsd", str(_fake_opsd(tmp_path / "opsd.csv")),
-        "--epias-dir", str(_epias_dir(tmp_path)), "--whatif-days", "1",
+        "--epias-dir", str(_epias_dir(tmp_path)), "--whatif-days", "1", "--community-homes", "20",
         "--seeds", "42", "--out", str(out),
     ])
     assert code == 0
     for name in ("pv_monthly.csv", "pv_years.csv", "load_shape.csv", "load_homes.csv", "pv.png", "load.png",
-                 "epias_shape.csv", "epias.png", "whatif_runs.csv", "summary.md"):
+                 "epias_shape.csv", "epias.png", "whatif_runs.csv", "community.csv", "summary.md"):
         assert (out / name).is_file(), name
     monthly = pd.read_csv(out / "pv_monthly.csv")
     assert monthly["pvgis_kwh_per_kwp_day"].to_numpy() == pytest.approx([3.0] * 12)
@@ -430,26 +451,13 @@ def test_epias_reads_the_single_time_residential_shares(tmp_path):
     assert list(table["region"]) == ["turkey", "istanbul"] and set(table["month"]) == {7}
 
 
-def test_load_fit_finds_a_shape_the_knobs_can_make():
-    """A target made by a behavior on the search grid comes back exactly;
-    the scale keeps the standard home's daily energy."""
-    target_behavior = validate.ConsumptionBehavior(
-        morning_peak_factor=0.5, evening_peak_factor=0.25, window_start_hour=10.0,
-        window_end_hour=18.0, window_factor=1.5)
-    day = validate.synthetic_load_day(target_behavior).to_numpy()
-    fitted, fit = validate.fit_load_shape(day / day.sum())
-    assert fit["mean_abs_diff_pp"] == pytest.approx(0.0, abs=1e-9)
-    assert validate.synthetic_load_day(fitted).sum() == pytest.approx(validate.synthetic_load_day().sum())
-
-
 def test_whatif_scales_pv_and_reproduces_the_model_run():
-    """Without EPİAŞ only the model and PV scenarios run; the model scenario
-    is a plain Phase 6 run, so it repeats exactly."""
+    """The model scenario is a plain Phase 6 run, so it repeats exactly."""
     monthly = pd.DataFrame({"pvgis_kwh_per_kwp_day": [1.0] * 12, "synthetic_kwh_per_kwp_day": [2.0] * 12})
-    runs, settings = validate.whatif(monthly, None, seeds=(42,), days=1)
+    runs, settings = validate.whatif(monthly, seeds=(42,), days=1)
     assert set(runs["scenario"]) == {"model", "pv_pvgis", "tariff_2026", "tariff_2026_low_feed_in"}
-    assert settings["summer"]["pv_ratio"] == pytest.approx(0.5) and settings["summer"]["load"] is None
-    again, _ = validate.whatif(monthly, None, seeds=(42,), days=1)
+    assert settings["summer"]["pv_ratio"] == pytest.approx(0.5)
+    again, _ = validate.whatif(monthly, seeds=(42,), days=1)
     assert runs.equals(again)
     summer = runs[runs["season"] == "summer"].set_index("scenario")
     # Half the PV: less local trade in summer.

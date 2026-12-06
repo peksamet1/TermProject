@@ -65,6 +65,8 @@ class SimulationConfig:
     comm: CommConfig = field(default_factory=lambda: CommConfig())
     # Off by default (both shares 0): every household is "standard".
     behavior: BehaviorConfig = field(default_factory=lambda: BehaviorConfig())
+    # How the synthetic homes differ from the measured mean curve.
+    home_spread: HomeSpreadConfig = field(default_factory=lambda: HomeSpreadConfig())
 
     @property
     def step_hours(self) -> float:
@@ -142,14 +144,13 @@ class ConsumptionBehavior:
     """How one consumption type reshapes the synthetic load curve.
 
     The defaults leave ``ConsumptionProfile`` unchanged. ``scale`` multiplies
-    the per-home 0.7-1.3 draw instead of replacing it, so the draw order on
-    the shared rng stays the same. A window with ``start > end`` wraps past
-    midnight; ``start == end`` means no window.
+    the per-home scale draw and ``shift_hours`` adds to the per-home shift
+    instead of replacing them, so the draw order stays the same. A window
+    with ``start > end`` wraps past midnight; ``start == end`` means no window.
     """
 
     scale: float = 1.0
-    morning_peak_factor: float = 1.0
-    evening_peak_factor: float = 1.0
+    shift_hours: float = 0.0
     window_start_hour: float = 0.0
     window_end_hour: float = 0.0
     window_factor: float = 1.0
@@ -160,7 +161,9 @@ class ConsumptionBehavior:
     def validate(self, name: str) -> None:
         if not math.isfinite(self.scale) or self.scale <= 0:
             raise ValueError(f"{name}: scale must be positive")
-        for label in ("morning_peak_factor", "evening_peak_factor", "window_factor", "extra_peak_kw"):
+        if not math.isfinite(self.shift_hours) or not -24 < self.shift_hours < 24:
+            raise ValueError(f"{name}: shift_hours must lie in (-24, 24)")
+        for label in ("window_factor", "extra_peak_kw"):
             value = getattr(self, label)
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name}: {label} must be non-negative")
@@ -198,10 +201,9 @@ class TradingBehavior:
 def _default_consumption_types() -> dict[str, ConsumptionBehavior]:
     return {
         STANDARD: ConsumptionBehavior(),
-        # Night shift worker: higher load overnight, asleep at the morning peak.
-        "night_shift": ConsumptionBehavior(
-            morning_peak_factor=0.0, window_start_hour=22.0, window_end_hour=6.0, window_factor=1.75
-        ),
+        # Night shift worker: the standard day 9 hours later, asleep about
+        # 08-16 instead of 23-07 (Kalibrasyon Planı, A4; an assumption).
+        "night_shift": ConsumptionBehavior(shift_hours=9.0),
         # Works from home: higher load during office hours.
         "home_office": ConsumptionBehavior(
             window_start_hour=9.0, window_end_hour=17.0, window_factor=1.5
@@ -210,8 +212,10 @@ def _default_consumption_types() -> dict[str, ConsumptionBehavior]:
         "ev_owner": ConsumptionBehavior(
             extra_peak_kw=1.5, extra_peak_hour=21.5, extra_peak_sigma_hours=1.0
         ),
-        # Single-person or elderly household.
-        "low_usage": ConsumptionBehavior(scale=0.6, evening_peak_factor=0.5),
+        # Single-person or elderly household: 0.65 of the average home, the
+        # single-person to average household ratio in German and Dutch data
+        # (0.64-0.66; Model Doğrulama Planı, Aşama 2). European, not Turkish.
+        "low_usage": ConsumptionBehavior(scale=0.65),
     }
 
 
@@ -284,3 +288,44 @@ class BehaviorConfig:
                 raise ValueError(f"{axis}_types must define exactly {known}")
             for name, behavior in params.items():
                 behavior.validate(name)
+
+
+@dataclass
+class HomeSpreadConfig:
+    """Per-home variation around the measured mean load curve (Kalibrasyon
+    Planı, Aşama 3). EPİAŞ gives the mean of millions of homes, whose
+    highest hour is ~1.2x the day's mean hour; a single home is ~3x (OPSD).
+    Each synthetic home draws a level and a shift once and has a few
+    activities a day. The values are assumptions: the only per-home data at
+    hand are five German homes (OPSD).
+
+    The community mean stays on the measured curve: the level has mean 1,
+    the shift is symmetric and activities fall in an hour with the curve's
+    probability.
+    """
+
+    # Daily energy multiplier: lognormal, mean 1, this coefficient of variation.
+    level_cv: float = 0.3
+    # Whole-day shift: uniform over whole steps in [-shift_hours, +shift_hours].
+    shift_hours: float = 1.0
+    # Share of a day's energy in one-hour activities, and their number a day.
+    # Fitted to the four OPSD homes without a heat pump (residential2, 3, 5,
+    # 4 without heat pump and car; 2,474 days): their highest hour is on
+    # average 2.99x the day's mean hour, 3.03x with these values (150 homes x
+    # 4 days, noise on). OPSD also has near-flat days (10th percentile 1.88,
+    # here 2.56): the activities never all miss a day.
+    event_share: float = 0.3
+    events_per_day: int = 4
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        if not math.isfinite(self.level_cv) or self.level_cv < 0:
+            raise ValueError("home_spread.level_cv must be non-negative")
+        if not math.isfinite(self.shift_hours) or not 0 <= self.shift_hours < 12:
+            raise ValueError("home_spread.shift_hours must lie in [0, 12)")
+        if not 0 <= self.event_share < 1:
+            raise ValueError("home_spread.event_share must lie in [0, 1)")
+        if self.events_per_day < 0 or (self.event_share > 0 and self.events_per_day == 0):
+            raise ValueError("home_spread.events_per_day must be positive when event_share > 0")

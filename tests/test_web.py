@@ -22,6 +22,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from microgrid.agents.household import ProsumerAgent
@@ -53,7 +54,8 @@ TOL = 1e-9
 ENGINE_NAMES = (
     "simulate", "assignBehaviors", "CONSUMPTION_TYPES", "TRADING_TYPES",
     "SELLER_TRADING_TYPES", "BATTERY_TRADING_TYPES", "BEHAVIOR_WEIGHTS", "loadSeries",
-    "kpis", "compatibleKwh",
+    "kpis", "compatibleKwh", "EPIAS_ISTANBUL_HOURLY_SHARE", "DAILY_KWH", "DEFAULT_MONTH",
+    "HOME_SPREAD", "homeDraws",
 )
 RUNNER = r"""
 const fs = require("fs");
@@ -337,6 +339,26 @@ def test_type_tables_match_config_py(tmp_path):
     }
 
 
+def test_load_constants_match_python(tmp_path):
+    """The EPİAŞ table, the daily energy, the month without a date and the
+    per-home spread are copies of consumption.py and HomeSpreadConfig."""
+    from microgrid.config import HomeSpreadConfig
+    from microgrid.profiles.consumption import DAILY_KWH, DEFAULT_MONTH, EPIAS_ISTANBUL_HOURLY_SHARE
+
+    page = _engine(
+        "return { table: engine.EPIAS_ISTANBUL_HOURLY_SHARE, daily: engine.DAILY_KWH,"
+        " month: engine.DEFAULT_MONTH, spread: engine.HOME_SPREAD };",
+        tmp_path,
+    )["value"]
+    assert page["table"] == [list(row) for row in EPIAS_ISTANBUL_HOURLY_SHARE]
+    assert page["daily"] == DAILY_KWH and page["month"] == DEFAULT_MONTH
+    spread = HomeSpreadConfig()
+    assert page["spread"] == {
+        "levelCv": spread.level_cv, "shiftHours": spread.shift_hours,
+        "eventShare": spread.event_share, "eventsPerDay": spread.events_per_day,
+    }
+
+
 def test_shares_pick_round_half_up_of_the_eligible_homes(tmp_path):
     homes = _homes()
     seen = set()
@@ -412,9 +434,10 @@ def test_csv_homes_stay_standard_on_the_consumption_axis(tmp_path):
 # --- Consumption types: the load curve -------------------------------------
 
 LOAD = """
-const cfg = { stepsPerDay: 96 };
+const cfg = { stepsPerDay: 96, startDay: input.startDay };
 const b = engine.CONSUMPTION_TYPES[input.type];
-return Array.from(engine.loadSeries(input.scale, cfg, input.counting ? counter : null, input.T, b, input.noise));
+const home = input.events ? engine.homeDraws("H01", 42) : { shiftHours: input.shift || 0 };
+return Array.from(engine.loadSeries(input.scale, cfg, input.counting ? counter : null, input.T, b, input.noise, home));
 """
 # A stand-in generator that counts the noise draws and returns no noise.
 COUNTER = "const draws = { n: 0 }; const counter = { normal: () => { draws.n += 1; return 0; } };"
@@ -422,29 +445,58 @@ COUNTER = "const draws = { n: 0 }; const counter = { normal: () => { draws.n += 
 
 @pytest.mark.parametrize("consumption_type", CONSUMPTION_TYPES)
 def test_load_curve_of_each_consumption_type_matches_python(consumption_type, tmp_path):
-    """Noise off, two days: the page's curve against the profile the model
-    itself builds for that type (model._make_consumption_profile)."""
-    config = SimulationConfig(num_prosumers=0, num_consumers=1)
+    """Noise and activities off, two days from 31 December (the month
+    changes): the page's curve against the profile the model itself builds
+    for that type (model._make_consumption_profile), with its level and
+    shift. Activities draw from each side's own generator, so they are
+    compared by their rules below, not value by value."""
+    config = SimulationConfig(num_prosumers=0, num_consumers=1, seed=7, start_day_of_year=365)
     with MicrogridModel(config=config) as model:
         profile = model._make_consumption_profile(0, consumption_type)
-    profile.noise_sigma_kw = 0.0  # this profile only; the model is not used again
+    # This profile only; the model is not used again.
+    profile.noise_sigma_kw = 0.0
+    profile.event_share = 0.0
     behavior = config.behavior.consumption_types[consumption_type]
     steps = 2 * config.steps_per_day
     python = [profile.energy_at(t) for t in range(steps)]
     page = _engine(
         LOAD, tmp_path, type=consumption_type, scale=profile.scale / behavior.scale,
+        shift=profile.shift_hours - behavior.shift_hours, startDay=365,
         T=steps, noise=0, counting=False,
     )["value"]
     assert page == pytest.approx(python, abs=1e-12, rel=1e-12)
 
 
+def test_page_activities_keep_each_day_and_the_curve(tmp_path):
+    """The page's activities, as Python's: each day keeps its energy, at most
+    eventsPerDay hours carry one, and over many days the mean is the curve."""
+    from microgrid.config import HomeSpreadConfig
+    from microgrid.profiles.consumption import DAILY_KWH
+
+    days = 2000
+    page = np.array(_engine(LOAD, tmp_path, type=STANDARD, scale=1.0, startDay=172, T=96 * days,
+                            noise=0, counting=False, events=True)["value"]).reshape(days, 24, 4).sum(axis=2)
+    assert page.sum(axis=1) == pytest.approx(DAILY_KWH, rel=1e-9)
+    # The same home without activities: its curve, day by day (months change).
+    shift = _engine('return engine.homeDraws("H01", 42).shiftHours;', tmp_path)["value"]
+    curve = np.array(_engine(LOAD, tmp_path, type=STANDARD, scale=1.0, startDay=172, T=96 * days, shift=shift,
+                             noise=0, counting=False)["value"]).reshape(days, 24, 4).sum(axis=2)
+    share = HomeSpreadConfig().event_share
+    lifted = page - (1 - share) * curve  # the activities alone
+    assert ((lifted > 1e-9).sum(axis=1) <= HomeSpreadConfig().events_per_day).all()
+    assert page.mean(axis=0).max() / (DAILY_KWH / 24) < 1.4  # the mean stays near the flat curve
+    assert page.max(axis=1).mean() / (DAILY_KWH / 24) > 2.5  # one day is peaky
+
+
 @pytest.mark.parametrize("consumption_type", CONSUMPTION_TYPES)
 def test_load_curve_draws_one_noise_sample_per_step(consumption_type, tmp_path):
-    """As energy_at: one draw per step for every type, so a type never shifts
-    the household's later random numbers."""
+    """As energy_at: one draw per step for every type, activities or not, so
+    a type never shifts the household's later random numbers."""
     body = COUNTER + LOAD.replace("return Array.from(", "Array.from(") + "return draws.n;"
-    out = _engine(body, tmp_path, type=consumption_type, scale=1.0, T=96, noise=0.02, counting=True)
-    assert out["value"] == 96
+    for events in (False, True):
+        out = _engine(body, tmp_path, type=consumption_type, scale=1.0, startDay=172, T=96,
+                      noise=0.02, counting=True, events=events)
+        assert out["value"] == 96
 
 
 # --- Trading types: per-home strategy and the night seller ----------------
@@ -457,7 +509,7 @@ def _typed(backend: str = "cda", seed: int = 42, **behavior) -> SimulationConfig
 
 
 @pytest.mark.parametrize(
-    ("backend", "seed"), [("cda", 42), ("cda", 43), ("cda", 44), ("logging", 42)],
+    ("backend", "seed"), [("cda", 41), ("cda", 42), ("cda", 44), ("logging", 42)],
 )
 def test_page_engine_replays_a_run_with_behavior_types(backend, seed, tmp_path):
     config = _typed(backend, seed, consumption_share=0.5, trading_share=0.5)

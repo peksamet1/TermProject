@@ -36,7 +36,7 @@ from microgrid.market.cda import CDAMarket
 from microgrid.metrics import compatible_kwh
 from microgrid.physics import PhysicalSimulator, SyncError
 from microgrid.profiles.base import EnergyProfile
-from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
+from microgrid.profiles.consumption import profile_for
 from microgrid.profiles.solar import SolarProfile
 from microgrid.profiles.timeseries import ProfileTable
 
@@ -45,6 +45,9 @@ MARKET_BACKENDS = ("cda", "cda_zmq", "logging")
 # Second entropy word of the behavior generator: same seed, separate stream,
 # so assigning types never draws from the shared model.rng.
 BEHAVIOR_STREAM = 0xBE4A
+# Same idea for each home's shift and activities around the measured load
+# curve: a stream of their own, so adding them moved no other draw.
+HOME_STREAM = 0x40E5
 
 
 def _trading_type_fits(name: str, has_pv: bool, has_battery: bool) -> bool:
@@ -186,6 +189,8 @@ class MicrogridModel(Model):
 
         self._pv_peak_kw = pv_peak_kw
         self._profile_table = self._load_profile_table()
+        self.config.home_spread.validate()
+        self._home_rng = np.random.default_rng(None if seed is None else [seed, HOME_STREAM])
 
         # Every prosumer gets a battery below; consumers have neither.
         behaviors = assign_behaviors(
@@ -318,21 +323,27 @@ class MicrogridModel(Model):
         if self._profile_table is not None:
             return self._profile_table.consumption_profile(index)
         behavior = self.config.behavior.consumption_types[consumption_type]
-        return ConsumptionProfile(
+        spread = self.config.home_spread
+        # Level: one draw per home on the shared rng whatever its type, so the
+        # rng order holds; lognormal with mean 1 and coefficient of variation
+        # level_cv. The shift and the seed of the home's activities come from
+        # the home stream.
+        sigma = math.sqrt(math.log1p(spread.level_cv**2))
+        level = float(self.rng.lognormal(-(sigma**2) / 2, sigma))
+        steps = round(spread.shift_hours / self.config.step_hours)
+        shift_hours = int(self._home_rng.integers(-steps, steps + 1)) * self.config.step_hours
+        event_entropy = int(self._home_rng.integers(2**63))
+        return profile_for(
+            behavior,
             step_hours=self.config.step_hours,
             steps_per_day=self.config.steps_per_day,
             rng=self.rng,
-            # One draw per home whatever its type, so the shared rng order
-            # holds; the type scale multiplies it.
-            scale=float(self.rng.uniform(0.7, 1.3)) * behavior.scale,
-            morning_peak_kw=MORNING_PEAK_KW * behavior.morning_peak_factor,
-            evening_peak_kw=EVENING_PEAK_KW * behavior.evening_peak_factor,
-            window_start_hour=behavior.window_start_hour,
-            window_end_hour=behavior.window_end_hour,
-            window_factor=behavior.window_factor,
-            extra_peak_kw=behavior.extra_peak_kw,
-            extra_peak_hour=behavior.extra_peak_hour,
-            extra_peak_sigma_hours=behavior.extra_peak_sigma_hours,
+            scale=level,
+            shift_hours=shift_hours,
+            event_share=spread.event_share,
+            events_per_day=spread.events_per_day,
+            event_entropy=event_entropy,
+            start_day_of_year=self.config.start_day_of_year,
         )
 
     def _make_strategy(self, trading_type: str) -> TradingStrategy:

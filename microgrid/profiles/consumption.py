@@ -1,17 +1,34 @@
 """Synthetic household consumption profile.
 
-Double-peaked daily load curve typical for residential users: a constant
-baseline plus Gaussian-shaped morning and evening peaks, with per-step noise.
-A per-household ``scale`` factor differentiates small and large households.
+The base curve is measured, not invented: the share of a day's energy in
+each hour comes from EPİAŞ's residential profile coefficients for Istanbul,
+month by month (``EPIAS_ISTANBUL_HOURLY_SHARE``), times the daily energy of
+an average Turkish home (``DAILY_KWH``). Within an hour the load is flat.
+(Kalibrasyon Planı, Aşama 3; before it the curve was a baseline plus two
+Gaussian peaks, far peakier than the measured one.)
 
-Defaults are calibrated to an average Turkish home: ~200 kWh/month, i.e.
-~6.6 kWh/day (base 2.9 + morning 1.1 + evening 2.6 kWh).
+That curve is the mean of millions of homes, so it is much flatter than any
+one home: its highest hour is ~1.2x the day's mean hour, a single home's
+~3x (OPSD). The homes are spread out while their mean stays on the measured
+curve:
 
-Behavior types (``ConsumptionBehavior`` in ``microgrid.config``) reshape this
-curve with two optional, deterministic terms, both off by default:
+- ``scale`` multiplies the daily energy (big and small households);
+- ``shift_hours`` moves the whole day earlier or later (early risers, late
+  sleepers); the curve wraps around midnight;
+- daily activities: ``event_share`` of each day's energy comes in
+  ``events_per_day`` one-hour blocks (cooking, washing, ironing), the rest
+  follows the curve. An activity's hour is drawn with the probability of
+  the curve's share in that hour, so the expected day is the curve itself,
+  hour by hour, and each day keeps its energy. The draws come from a seed
+  of the home's own (``event_entropy``) and the day number, never from the
+  shared rng, so they do not depend on the order of the calls.
+
+Behavior types (``ConsumptionBehavior`` in ``microgrid.config``) add their
+own shift (a night shift worker's day) and two optional, deterministic
+terms, both off by default:
 
 - a window that multiplies the household load between two hours (it may
-  wrap past midnight, e.g. 22-06 for a night shift worker);
+  wrap past midnight);
 - an extra Gaussian peak added on top, not scaled with the household (an
   electric car charger draws the same power in a small or a large home).
   Its distance to the peak hour wraps around midnight.
@@ -24,13 +41,21 @@ later household's values and break same-seed reproducibility.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
 from microgrid.config import in_window
+from microgrid.profiles.solar import month_of_day
 
-MORNING_PEAK_KW = 0.3
-EVENING_PEAK_KW = 0.52
+# Mean daily consumption of a Turkish household (Kalibrasyon Planı, A1):
+# 66.20 TWh residential electricity in 2023 (ELDER) over 26,309,332 households
+# (TÜİK 2023) = 2516 kWh a year = 6.89 kWh a day.
+DAILY_KWH = 6.89
+
+# Month whose curve a profile uses when it has no date (start_day_of_year
+# None): July, as the solar profile's fixed window is a summer day (A3).
+DEFAULT_MONTH = 6
 
 # Base load curve of a Turkish home (Kalibrasyon Planı, Aşama 1): the share of
 # a day's energy in each local hour, one row per month (January first). Row
@@ -118,12 +143,13 @@ class ConsumptionProfile:
         step_hours: float,
         steps_per_day: int,
         rng: np.random.Generator,
-        base_kw: float = 0.12,
-        morning_peak_kw: float = MORNING_PEAK_KW,
-        morning_peak_hour: float = 7.5,
-        evening_peak_kw: float = EVENING_PEAK_KW,
-        evening_peak_hour: float = 20.0,
+        daily_kwh: float = DAILY_KWH,
+        start_day_of_year: int | None = None,
         scale: float = 1.0,
+        shift_hours: float = 0.0,
+        event_share: float = 0.0,
+        events_per_day: int = 0,
+        event_entropy: int | Sequence[int] | None = None,
         noise_sigma_kw: float = 0.02,
         window_start_hour: float = 0.0,
         window_end_hour: float = 0.0,
@@ -132,8 +158,16 @@ class ConsumptionProfile:
         extra_peak_hour: float = 0.0,
         extra_peak_sigma_hours: float = 1.0,
     ) -> None:
-        if scale <= 0:
-            raise ValueError("scale must be positive")
+        if scale <= 0 or daily_kwh <= 0:
+            raise ValueError("scale and daily_kwh must be positive")
+        if start_day_of_year is not None and not 1 <= start_day_of_year <= 365:
+            raise ValueError("start_day_of_year must be in 1..365")
+        if not math.isfinite(shift_hours):
+            raise ValueError("shift_hours must be finite")
+        if not 0 <= event_share < 1 or events_per_day < 0:
+            raise ValueError("event_share must lie in [0, 1) and events_per_day be non-negative")
+        if event_share > 0 and (events_per_day == 0 or event_entropy is None):
+            raise ValueError("activities need events_per_day > 0 and an event_entropy")
         for hour in (window_start_hour, window_end_hour, extra_peak_hour):
             if not 0 <= hour < 24:
                 raise ValueError("window and peak hours must lie in [0, 24)")
@@ -144,12 +178,13 @@ class ConsumptionProfile:
 
         self.step_hours = step_hours
         self.steps_per_day = steps_per_day
-        self.base_kw = base_kw
-        self.morning_peak_kw = morning_peak_kw
-        self.morning_peak_hour = morning_peak_hour
-        self.evening_peak_kw = evening_peak_kw
-        self.evening_peak_hour = evening_peak_hour
+        self.daily_kwh = daily_kwh
+        self.start_day_of_year = start_day_of_year
         self.scale = scale
+        self.shift_hours = shift_hours
+        self.event_share = event_share
+        self.events_per_day = events_per_day
+        self.event_entropy = event_entropy
         self.noise_sigma_kw = noise_sigma_kw
         self.window_start_hour = window_start_hour
         self.window_end_hour = window_end_hour
@@ -158,15 +193,52 @@ class ConsumptionProfile:
         self.extra_peak_hour = extra_peak_hour
         self.extra_peak_sigma_hours = extra_peak_sigma_hours
         self._rng = rng
+        # Hourly shares of each month, renormalized: the table is rounded to
+        # six decimals.
+        self._month_share = [[share / sum(row) for share in row] for row in EPIAS_ISTANBUL_HOURLY_SHARE]
+        self._events: dict[int, list[float]] = {}
+
+    def _month(self, step: int) -> int:
+        if self.start_day_of_year is None:
+            return DEFAULT_MONTH
+        return month_of_day((self.start_day_of_year - 1 + step // self.steps_per_day) % 365 + 1)
+
+    def _share(self, step: int) -> float:
+        """Share of the day's energy the curve puts in the step's clock hour,
+        after the home's shift."""
+        hour = (step % self.steps_per_day) * self.step_hours
+        return self._month_share[self._month(step)][int((hour - self.shift_hours) % 24)]
+
+    def day_events(self, day: int) -> list[float]:
+        """Activity energy of each clock hour of ``day``, kWh, before scale.
+        The same day always gives the same hours, whatever was asked before."""
+        if day not in self._events:
+            energy = [0.0] * 24
+            if self.event_share > 0:
+                first = day * self.steps_per_day
+                per_hour = self.steps_per_day // 24
+                weights = [sum(self._share(first + h * per_hour + i) for i in range(per_hour))
+                           for h in range(24)]
+                rng = np.random.default_rng(np.random.SeedSequence(self.event_entropy, spawn_key=(day,)))
+                hours = rng.choice(24, size=self.events_per_day, p=np.array(weights) / sum(weights))
+                for hour in hours:
+                    energy[int(hour)] += self.event_share * self.daily_kwh / self.events_per_day
+            self._events[day] = energy
+        return self._events[day]
+
+    def base_kw(self, step: int) -> float:
+        """Load before the type's window and extra peak and the noise, kW:
+        the curve's part of the day plus the activities of this hour."""
+        curve_kw = (1 - self.event_share) * self.daily_kwh * self._share(step)
+        if self.event_share > 0:
+            hour = int((step % self.steps_per_day) * self.step_hours)
+            curve_kw += self.day_events(step // self.steps_per_day)[hour]
+        return curve_kw * self.scale
 
     def energy_at(self, step: int) -> float:
         """Household energy demand (kWh) during the given simulation step."""
         hour = (step % self.steps_per_day) * self.step_hours
-        load_kw = (
-            self.base_kw
-            + self.morning_peak_kw * _gaussian(hour, self.morning_peak_hour, 1.5)
-            + self.evening_peak_kw * _gaussian(hour, self.evening_peak_hour, 2.0)
-        ) * self.scale
+        load_kw = self.base_kw(step)
         if in_window(hour, self.window_start_hour, self.window_end_hour):
             load_kw *= self.window_factor
         if self.extra_peak_kw > 0:
@@ -176,3 +248,41 @@ class ConsumptionProfile:
         if self.noise_sigma_kw > 0:
             load_kw = max(0.0, load_kw + float(self._rng.normal(0, self.noise_sigma_kw)))
         return load_kw * self.step_hours
+
+
+def profile_for(
+    behavior,
+    *,
+    step_hours: float,
+    steps_per_day: int,
+    rng: np.random.Generator,
+    scale: float = 1.0,
+    shift_hours: float = 0.0,
+    event_share: float = 0.0,
+    events_per_day: int = 0,
+    event_entropy: int | Sequence[int] | None = None,
+    start_day_of_year: int | None = None,
+    noise_sigma_kw: float = 0.02,
+) -> ConsumptionProfile:
+    """A home's profile for a ``ConsumptionBehavior``: the home's own draws
+    (``scale``, ``shift_hours``, its activities) combined with the type's.
+    The one mapping from type to profile; the model, the validation script
+    and the tests all build profiles through it."""
+    return ConsumptionProfile(
+        step_hours=step_hours,
+        steps_per_day=steps_per_day,
+        rng=rng,
+        start_day_of_year=start_day_of_year,
+        scale=scale * behavior.scale,
+        shift_hours=shift_hours + behavior.shift_hours,
+        event_share=event_share,
+        events_per_day=events_per_day,
+        event_entropy=event_entropy,
+        noise_sigma_kw=noise_sigma_kw,
+        window_start_hour=behavior.window_start_hour,
+        window_end_hour=behavior.window_end_hour,
+        window_factor=behavior.window_factor,
+        extra_peak_kw=behavior.extra_peak_kw,
+        extra_peak_hour=behavior.extra_peak_hour,
+        extra_peak_sigma_hours=behavior.extra_peak_sigma_hours,
+    )
