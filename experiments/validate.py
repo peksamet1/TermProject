@@ -57,7 +57,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from microgrid.config import STANDARD, ConsumptionBehavior
+from microgrid.config import STANDARD, ConsumptionBehavior, TariffConfig
 from microgrid.metrics import reduction_pct, run_kpis
 from microgrid.model import MicrogridModel
 from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
@@ -363,7 +363,15 @@ def epias_comparison(paths: list[Path]) -> pd.DataFrame:
 
 WHATIF_SEASONS = {"summer": 172, "winter": 355}  # Phase 6 seasons (June 21, Dec 21)
 WHATIF_AGENTS = 10
-WHATIF_SCENARIOS = ("model", "pv_pvgis", "load_tr", "both")
+WHATIF_SCENARIOS = ("model", "pv_pvgis", "load_tr", "both", "tariff_2026", "tariff_2026_low_feed_in")
+# Model Doğrulama Planı, Aşama 3. Single-time residential tariff from 4 April
+# 2026 (EPDK decision 14461, as reported by retail-price sites; not read from
+# EPDK itself): 3.24 TL/kWh with taxes up to 8 kWh a day, which the standard
+# home stays under. What a home is paid for its surplus is not settled by
+# the sources: one names "the single-time active energy price", given as
+# 0.494065 TL/kWh for the low tier. The model keeps 1.20.
+TARIFF_2026_RETAIL = 3.24
+TARIFF_2026_LOW_FEED_IN = 0.494065
 
 
 def fit_load_shape(target: np.ndarray) -> tuple[ConsumptionBehavior, dict]:
@@ -400,6 +408,9 @@ def _whatif_run(season: str, scenario: str, seed: int, backend: str, days: int,
     if scenario in ("load_tr", "both"):
         config.behavior.consumption_types[STANDARD] = load
         config.behavior.validate()
+    if scenario.startswith("tariff_2026"):
+        feed_in = TARIFF_2026_LOW_FEED_IN if scenario.endswith("low_feed_in") else config.tariff.feed_in_tl_per_kwh
+        config.tariff = TariffConfig(feed_in_tl_per_kwh=feed_in, retail_tl_per_kwh=TARIFF_2026_RETAIL)
     with MicrogridModel(config=config) as model:
         model.run()
         return run_kpis(model)
@@ -563,6 +574,11 @@ def _whatif_lines(runs: pd.DataFrame, settings: dict, seeds, days: int) -> list[
         "`pv_pvgis` scales the PV peak power by PVGIS 30° (mean of years) / synthetic for that month;",
         "`load_tr` gives the standard home the peak factors and window that best fit the EPİAŞ Turkey",
         "shape of that month, at the same daily energy. `model` is the Phase 6 setting.",
+        f"`tariff_2026`: retail {TARIFF_2026_RETAIL} TL/kWh (single-time residential from 4 April 2026,",
+        f"low tier, taxes included), feed-in kept at 1.20; `tariff_2026_low_feed_in`: feed-in {TARIFF_2026_LOW_FEED_IN}",
+        "(the low-tier active energy price, one source's reading of the residential purchase price).",
+        "Both keep the Phase 6 PV and load. Residential netting in Turkey is monthly, which the model",
+        "does not represent (it settles every 15 minutes); see the plan, Aşama 3.",
         "",
     ]
     for season, setting in settings.items():
