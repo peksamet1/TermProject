@@ -455,7 +455,7 @@ def test_whatif_scales_pv_and_reproduces_the_model_run():
     """The model scenario is a plain Phase 6 run, so it repeats exactly."""
     monthly = pd.DataFrame({"pvgis_kwh_per_kwp_day": [1.0] * 12, "synthetic_kwh_per_kwp_day": [2.0] * 12})
     runs, settings = validate.whatif(monthly, seeds=(42,), days=1)
-    assert set(runs["scenario"]) == {"model", "pv_pvgis", "tariff_2026", "tariff_2026_low_feed_in"}
+    assert set(runs["scenario"]) == {"model", "pv_pvgis", "low_feed_in"}
     assert settings["summer"]["pv_ratio"] == pytest.approx(0.5)
     again, _ = validate.whatif(monthly, seeds=(42,), days=1)
     assert runs.equals(again)
@@ -463,10 +463,10 @@ def test_whatif_scales_pv_and_reproduces_the_model_run():
     # Half the PV: less local trade in summer.
     assert summer.loc["pv_pvgis", "local_kwh"] < summer.loc["model", "local_kwh"]
     # A tariff moves the money only: the same energy, the saving scales with the band.
-    for scenario, feed_in in (("tariff_2026", 1.20), ("tariff_2026_low_feed_in", validate.TARIFF_2026_LOW_FEED_IN)):
-        assert summer.loc[scenario, "reduction_pct"] == pytest.approx(summer.loc["model", "reduction_pct"])
-        band = (validate.TARIFF_2026_RETAIL - feed_in) / (3.50 - 1.20)
-        assert summer.loc[scenario, "saving_tl"] == pytest.approx(band * summer.loc["model", "saving_tl"])
+    tariff = validate.TariffConfig()
+    assert summer.loc["low_feed_in", "reduction_pct"] == pytest.approx(summer.loc["model", "reduction_pct"])
+    band = (tariff.retail_tl_per_kwh - validate.LOW_FEED_IN) / (tariff.retail_tl_per_kwh - tariff.feed_in_tl_per_kwh)
+    assert summer.loc["low_feed_in", "saving_tl"] == pytest.approx(band * summer.loc["model", "saving_tl"])
 
 
 def test_load_table_is_the_model_constant_format():

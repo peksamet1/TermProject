@@ -454,15 +454,12 @@ def _community_lines(community: pd.DataFrame, homes: int, seed: int) -> list[str
 
 WHATIF_SEASONS = {"summer": 172, "winter": 355}  # Phase 6 seasons (June 21, Dec 21)
 WHATIF_AGENTS = 10
-WHATIF_SCENARIOS = ("model", "pv_pvgis", "tariff_2026", "tariff_2026_low_feed_in")
-# Model Doğrulama Planı, Aşama 3. Single-time residential tariff from 4 April
-# 2026 (EPDK decision 14461, as reported by retail-price sites; not read from
-# EPDK itself): 3.24 TL/kWh with taxes up to 8 kWh a day, which the standard
-# home stays under. What a home is paid for its surplus is not settled by
-# the sources: one names "the single-time active energy price", given as
-# 0.494065 TL/kWh for the low tier. The model keeps 1.20.
-TARIFF_2026_RETAIL = 3.24
-TARIFF_2026_LOW_FEED_IN = 0.494065
+WHATIF_SCENARIOS = ("model", "pv_pvgis", "low_feed_in")
+# The model's retail price is the 2026 one since Kalibrasyon Planı, Aşama 5
+# (TariffConfig). What a home is paid for its surplus is not settled by the
+# sources: one names "the single-time active energy price", given as
+# 0.494065 TL/kWh for the low tier. The model keeps 1.20; this runs the other.
+LOW_FEED_IN = 0.494065
 
 
 def _whatif_run(season: str, scenario: str, seed: int, backend: str, days: int, pv_ratio: float) -> dict:
@@ -472,9 +469,8 @@ def _whatif_run(season: str, scenario: str, seed: int, backend: str, days: int, 
     config = make_config(WHATIF_AGENTS, backend, days, seed, start_day_of_year=WHATIF_SEASONS[season])
     if scenario == "pv_pvgis":
         config.pv_peak_kw = config.pv_peak_kw * pv_ratio
-    if scenario.startswith("tariff_2026"):
-        feed_in = TARIFF_2026_LOW_FEED_IN if scenario.endswith("low_feed_in") else config.tariff.feed_in_tl_per_kwh
-        config.tariff = TariffConfig(feed_in_tl_per_kwh=feed_in, retail_tl_per_kwh=TARIFF_2026_RETAIL)
+    if scenario == "low_feed_in":
+        config.tariff = TariffConfig(feed_in_tl_per_kwh=LOW_FEED_IN)
     with MicrogridModel(config=config) as model:
         model.run()
         return run_kpis(model)
@@ -626,11 +622,10 @@ def _whatif_lines(runs: pd.DataFrame, settings: dict, seeds, days: int) -> list[
         f"{WHATIF_SEASONS['winter']} (winter), seeds {list(seeds)}, `logging` vs `cda`. Not a model change:",
         "`pv_pvgis` scales the PV peak power by PVGIS 30° (mean of years) / synthetic for that month.",
         "`model` is the Phase 6 setting.",
-        f"`tariff_2026`: retail {TARIFF_2026_RETAIL} TL/kWh (single-time residential from 4 April 2026,",
-        f"low tier, taxes included), feed-in kept at 1.20; `tariff_2026_low_feed_in`: feed-in {TARIFF_2026_LOW_FEED_IN}",
-        "(the low-tier active energy price, one source's reading of the residential purchase price).",
-        "Both keep the model's PV and load. Residential netting in Turkey is monthly, which the model",
-        "does not represent (it settles every 15 minutes); see the plan, Aşama 3.",
+        f"`low_feed_in`: feed-in {LOW_FEED_IN} TL/kWh instead of {TariffConfig().feed_in_tl_per_kwh}",
+        "(the low-tier active energy price, one source's reading of the residential purchase price),",
+        f"retail {TariffConfig().retail_tl_per_kwh} as in the model. Residential netting in Turkey is monthly,",
+        "which the model does not represent (it settles every 15 minutes).",
         "",
     ]
     for season, setting in settings.items():

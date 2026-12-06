@@ -140,6 +140,8 @@ def test_keyword_overrides_win_over_config():
 # 5.10 / 6.4 * 0.9 / 0.877 = 0.8175 exactly, consumption did not move, so the
 # random stream is the same. Aşama 3, EPİAŞ load curve with per-home level,
 # shift and activities: every number moves (the level draw is lognormal now).
+# Aşama 5, retail 3.24: only the money moved (cost and CashTL); every energy
+# value and the trade count stayed the same.
 GOLDEN_KPIS = {
     "cda": {
         "generation_kwh": 153.53567668859557, "consumption_kwh": 65.86366432496314,
@@ -147,7 +149,7 @@ GOLDEN_KPIS = {
         "local_traded_kwh": 17.212127409305456, "trades": 271,
         "buy_volume_kwh": 32.65723717907572, "sell_volume_kwh": 99.94238636944421,
         "grid_dependence": 0.23450122200255985, "trade_success_rate": 0.25961050188060775,
-        "demand_fill_rate": 0.5270539977072427, "community_cost_tl": -43.85387727055456,
+        "demand_fill_rate": 0.5270539977072427, "community_cost_tl": -47.97192270446826,
         "violations": 0, "fallback_import_kwh": 0.0,
         "fallback_export_kwh": 0.0, "fade_loss_kwh": 0.0,
     },
@@ -157,7 +159,7 @@ GOLDEN_KPIS = {
         "local_traded_kwh": 0.0, "trades": 0,
         "buy_volume_kwh": 32.65723717907572, "sell_volume_kwh": 99.94238636944421,
         "grid_dependence": 0.49583085778448294, "trade_success_rate": 0.0,
-        "demand_fill_rate": 0.0, "community_cost_tl": -4.265984229152018,
+        "demand_fill_rate": 0.0, "community_cost_tl": -12.859182789485107,
         "violations": 0, "fallback_import_kwh": 0.0,
         "fallback_export_kwh": 0.0, "fade_loss_kwh": 0.0,
     },
@@ -186,14 +188,14 @@ GOLDEN_AGENTS = {
 }
 GOLDEN_CASH = {
     "cda": {
-        "Prosumer-1": (954.0123700280635, 7.383899924271039, 25.33854311240625),
-        "Prosumer-3": (697.7101917767743, 5.552027407946034, 17.59994197497127),
-        "Consumer-7": (-919.5756152223496, -10.322582503287922, -14.96191119329644),
+        "Prosumer-1": (949.8882194265088, 7.344546983123484, 25.075609238734682),
+        "Prosumer-3": (697.4560300271394, 5.518103604968817, 17.532615021262043),
+        "Consumer-7": (-860.6210121251256, -9.64742948573935, -14.06384852753472),
     },
     "logging": {
-        "Prosumer-1": (773.3605144039697, 5.3398138416902, 21.3166257036514),
-        "Prosumer-3": (625.9104047941906, 4.481788334333698, 16.23421349103731),
-        "Consumer-7": (-1160.9912016656601, -12.68771886771157, -20.46773950807029),
+        "Prosumer-1": (789.6578779164425, 5.531531501182215, 21.508343363143414),
+        "Prosumer-3": (633.7727407034565, 4.568848078808311, 16.32127323551192),
+        "Consumer-7": (-1074.7461409704968, -11.74520260896728, -18.94727885889936),
     },
 }
 GOLDEN_STEPS = (48, 80)

@@ -34,10 +34,20 @@ class BatteryConfig:
 class TariffConfig:
     """Turkish two-tier tariff: the feed-in rate paid for surplus sold to the
     macro-grid is far below the retail rate paid when buying from it. Any local
-    P2P trade priced inside this band benefits both sides."""
+    P2P trade priced inside this band benefits both sides.
+
+    Retail (Kalibrasyon Planı, Aşama 5): single-time residential tariff from
+    4 April 2026 (EPDK decision 14461), taxes included, low tier (up to
+    8 kWh a day, which the average home stays under): 3.24 TL/kWh, as given
+    by retail-price sites; EPDK's own page was not found. The upper tier
+    (~4.86) is not modelled. Feed-in: no 2026 source states what a home is
+    paid for its surplus; 1.20 is the earlier assumption, kept, and the
+    analysis also runs 0.494 (the low tier's active energy price, one
+    source's reading). Netting is monthly for homes in Turkey; the model
+    settles every step (a stated limit)."""
 
     feed_in_tl_per_kwh: float = 1.20
-    retail_tl_per_kwh: float = 3.50
+    retail_tl_per_kwh: float = 3.24
 
 
 @dataclass
@@ -220,13 +230,13 @@ def _default_consumption_types() -> dict[str, ConsumptionBehavior]:
 
 
 def _default_trading_types() -> dict[str, TradingBehavior]:
-    # Band = retail - feed-in = 2.30 TL/kWh at the default tariff.
+    # Band = retail - feed-in = 2.04 TL/kWh at the default tariff.
     return {
         STANDARD: TradingBehavior(),
-        "opportunist": TradingBehavior(sell_margin=0.9, soc_pricing=False),  # asks 3.27
-        "cheap_seller": TradingBehavior(sell_margin=0.05, soc_pricing=False),  # asks ~1.32
-        "eager_buyer": TradingBehavior(buy_margin=0.0, soc_pricing=False),  # bids 3.50
-        "bargain_buyer": TradingBehavior(buy_margin=0.9, soc_pricing=False),  # bids 1.43
+        "opportunist": TradingBehavior(sell_margin=0.9, soc_pricing=False),  # asks ~3.04
+        "cheap_seller": TradingBehavior(sell_margin=0.05, soc_pricing=False),  # asks ~1.30
+        "eager_buyer": TradingBehavior(buy_margin=0.0, soc_pricing=False),  # bids 3.24
+        "bargain_buyer": TradingBehavior(buy_margin=0.9, soc_pricing=False),  # bids ~1.40
         "night_seller": TradingBehavior(
             window_start_hour=18.0, window_end_hour=23.0, window_sell_margin=0.9, reserve_soc=0.30
         ),

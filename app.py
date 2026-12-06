@@ -48,6 +48,7 @@ _SENSITIVITY = (
     ("sensitivity_prosumer_share.png", "Prosumer share"),
     ("sensitivity_pv_kw.png", "PV capacity"),
     ("sensitivity_retail_tl.png", "Retail price"),
+    ("sensitivity_feed_in_tl.png", "Feed-in price"),
     ("sensitivity_trading_share.png", "Share with a trading type"),
     ("sensitivity_consumption_share.png", "Share with a consumption type"),
     ("sensitivity_margin.png", "Standard trader margin"),

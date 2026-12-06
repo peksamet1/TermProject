@@ -66,14 +66,19 @@ SENSITIVITY_SEEDS = SEEDS[:5]
 BATTERY_KWH = (2.0, 5.0, 10.0, 20.0)
 PROSUMER_SHARES = (0.2, 0.4, 0.6, 0.8, 1.0)
 PV_KW = (2.0, 5.0, 8.0)
-RETAIL_TL = (2.0, 3.5, 5.0)
+RETAIL_TL = (2.0, 3.24, 5.0)
+# Feed-in: the default 1.20 (no 2026 source) and the low tier's active energy
+# price 0.494065, one source's reading of what a home is paid (Kalibrasyon
+# Planı, Aşama 5).
+FEED_IN_TL = (0.494065, 1.20)
 BEHAVIOR_SHARES = (0.0, 0.1, 0.2, 0.3, 0.5)
 MARGINS = (0.25, 0.5, 0.75, 1.0)
 DEFAULTS = {
     "start_day_of_year": SEASON_DAYS["summer"],
     "pv_peak_kw": 5.0,
     "battery_capacity_kwh": 10.0,
-    "retail_tl_per_kwh": 3.5,
+    "retail_tl_per_kwh": 3.24,
+    "feed_in_tl_per_kwh": 1.20,
     "prosumer_share": 0.6,
     "consumption_share": 0.0,
     "trading_share": 0.0,
@@ -84,6 +89,7 @@ SWEEPS = {
     "prosumer_share": ("prosumer_share", PROSUMER_SHARES),
     "pv_kw": ("pv_peak_kw", PV_KW),
     "retail_tl": ("retail_tl_per_kwh", RETAIL_TL),
+    "feed_in_tl": ("feed_in_tl_per_kwh", FEED_IN_TL),
     "trading_share": ("trading_share", BEHAVIOR_SHARES),
     "consumption_share": ("consumption_share", BEHAVIOR_SHARES),
     "margin": ("margin", MARGINS),
@@ -379,7 +385,7 @@ def plot_sensitivity(summary: list[dict], sweep: str, path: Path) -> None:
     # reduction is then undefined; draw that point at 0.
     reduction = [_finite(row["dependence_reduction_pct_mean"]) for row in points]
     reduction_std = [_finite(row["dependence_reduction_pct_std"]) for row in points]
-    tariff = sweep == "retail_tl"
+    tariff = sweep in ("retail_tl", "feed_in_tl")
     behavior = sweep in ZMQ_CHECK
     two = tariff or behavior
     fig, axes = plt.subplots(1, 2 if two else 1, figsize=(10 if two else 6.4, 4.2),
@@ -434,6 +440,7 @@ def _axis_label(sweep: str) -> str:
         "prosumer_share": "Prosumer share",
         "pv_kw": "PV peak (kW)",
         "retail_tl": "Retail price (TL/kWh)",
+        "feed_in_tl": "Feed-in price (TL/kWh)",
         "trading_share": "Share of homes with a trading type",
         "consumption_share": "Share of homes with a consumption type",
         "margin": "Margin of the standard type (share of the band)",
