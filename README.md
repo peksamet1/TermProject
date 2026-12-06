@@ -551,11 +551,13 @@ sıralama zayıf bir kanıttır.
 | `cheap_seller` (2) | 5.74 | | `ev_owner` (7) | 6.14 |
 | `opportunist` (1) | 2.30 | | | |
 
-- **Gece satıcısı kâr etmiyor.** Yazın standart evden biraz az tasarruf
-  ediyor; 3 günde sunduğu 112.0 kWh'nin 29.7 kWh'ini yerelde satabildi (iki
-  ev × beş seed toplamı). Fiyattan görünen sebep: penceredeki ~3.04'lük ask,
-  bataryasız standart bir tüketicinin bid'inin (3.24 − 0.25 × 2.04 = 2.73)
-  üstünde kalıyor. Kışın (`trading_share` 0.2, üç atama) 51.3 kWh sunup 4.4
+- **Gece satıcısının akşam stratejisi işlemiyor.** Yazın standart evden biraz
+  az tasarruf ediyor; 3 günde sunduğu 112.0 kWh'nin 29.7 kWh'ini yerelde
+  satabildi (iki ev × beş seed toplamı), ama bunun yalnızca 0.3 kWh'i
+  18:00–23:00 penceresinde; kalanı pencere dışında, gündüz, 1.30–2.22
+  fiyatından. Fiyattan görünen sebep: penceredeki ~3.04'lük ask, bataryasız
+  standart bir tüketicinin bid'inin (3.24 − 0.25 × 2.04 = 2.73) üstünde
+  kalıyor. 30 ajanda da aynı: pencerede 2.9 kWh (aşağıda). Kışın (`trading_share` 0.2, üç atama) 51.3 kWh sunup 4.4
   kWh sattı, tasarrufu 1.14 TL.
 - **Fırsatçı satıcı neredeyse hiç satamıyor:** yaz 65.6 kWh sunup 1.2 kWh,
   kış 19.7 kWh sunup 1.1 kWh sattı. Kalan fazla feed-in fiyatından şebekeye gider.
@@ -568,6 +570,59 @@ kaydından sayıldı (aynı koşul, seed 42–46). Atama yalnızca seed'e bağl�
 olduğu için parantez içi sayılar kalibrasyon öncesiyle aynıdır; tasarruflar
 değişti (öncesi: `home_office` 14.55, `bargain_buyer` 10.20, gece satıcısı
 146.6 kWh sunup 18.9 kWh sattı).
+
+### 30 ajanla kontrol
+
+10 evde oran 0.1 tek bir ev demek ve bazı tipler beş seed boyunca 1–2 kez
+atanıyor. Sonuçların ölçeğe dayanıp dayanmadığını görmek için aynı eksenler 30
+ajanla koşuldu (Model Doğrulama Planı, Aşama 5). Betik değişmedi; ajan sayısı
+koşu anında verildi:
+
+```
+python -c "import sys, experiments.analyze as a; a.AGENTS = 30; sys.exit(a.main(['--seeds','42','43','44','45','46','--sweeps','trading_share','consumption_share','--skip-zmq','--out','results/validation/scale30']))"
+```
+
+**Koşul:** kalibre edilmiş model, 30 ajan (18 prosumer + 12 consumer) ve 10
+ajan (6 + 4), 3 gün, yaz, seed 42–46 (n=5), `cda` (baseline `logging`). 7
+Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1. 130 koşu hatasız.
+
+| Ölçü | 10 ajan | 30 ajan |
+|---|---|---|
+| Azalma, tipler kapalı | %53.7 ± 3.1 | %53.2 ± 2.4 |
+| Azalma, `trading_share` 0.2 / 0.5 | %51.2 ± 5.0 / %51.5 ± 3.1 | %52.2 ± 3.0 / %50.9 ± 2.2 |
+| Azalma, `consumption_share` 0.2 / 0.5 | %53.0 ± 6.5 / %50.9 ± 2.3 | %51.8 ± 2.1 / %51.4 ± 3.3 |
+| Eşleşme oranı / en kötü adım, `trading_share` 0.2 | 1.000 / 0.861 | 0.999 / 0.857 |
+| Eşleşme oranı / en kötü adım, `trading_share` 0.5 | 0.998 / 0.683 | 0.996 / 0.793 |
+
+Tip başına tasarruf (ev başına TL, 3 gün, ilgili oran 0.5; parantez içi beş
+seed boyunca atanan ev sayısı):
+
+| Ticaret tipi | 10 ajan | 30 ajan | | Tüketim tipi | 10 ajan | 30 ajan |
+|---|---|---|---|---|---|---|
+| `standard` | 9.07 (25) | 11.77 (75) | | `standard` | 9.30 (25) | 10.30 (75) |
+| `bargain_buyer` | 12.40 (10) | 12.86 (18) | | `home_office` | 19.56 (8) | 14.13 (21) |
+| `night_seller` | 8.70 (2) | **18.44** (11) | | `low_usage` | 7.94 (5) | **13.67** (21) |
+| `eager_buyer` | 6.39 (10) | 7.57 (24) | | `night_shift` | 8.57 (5) | 7.85 (22) |
+| `cheap_seller` | 5.74 (2) | 5.66 (9) | | `ev_owner` | 6.14 (7) | 6.42 (11) |
+| `opportunist` | 2.30 (1) | 1.24 (13) | | | | |
+
+Ne gösteriyor:
+
+- **Ana sonuç ölçekten bağımsız.** Azalma 30 ajanda da %53 civarında. Çeşitlilik
+  azalmayı yine artırmıyor; en kötü adım 0.5 eşiğinin üstünde kalıyor, oran 0.5'te
+  30 ajanda daha yüksek (0.793).
+- **10 ajandaki tip sıralaması güvenilir değil.** Az atanan tiplerde sıralama
+  değişti: `night_seller` (2 → 11 ev) standart evin altından en çok kazanan
+  ticaret tipine çıktı; `low_usage` da standart evin üstüne çıktı. Değişmeyenler:
+  `opportunist` en az kazanıyor (30 ajanda 648.4 kWh sunup 8.0 kWh sattı),
+  `home_office` standart evin üstünde, `ev_owner` ve `night_shift` altında.
+- **Gece satıcısının kazancı akşam stratejisinden gelmiyor.** 30 ajanda 721.5
+  kWh sunup 265.7 kWh sattı; bunun 2.9 kWh'i pencerede (3.08–3.14), kalanı pencere
+  dışında 1.30–2.24 fiyatından. Daha yüksek tasarrufun pencere dışındaki hangi
+  davranıştan geldiği ölçülmedi.
+
+Tip bazlı satış hacimleri KPI değildir; `cda` koşusunun emir ve işlem kaydından
+sayıldı (aynı koşul).
 
 ### Bulgular ve plandan sapmalar
 
