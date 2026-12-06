@@ -624,6 +624,41 @@ Ne gösteriyor:
 Tip bazlı satış hacimleri KPI değildir; `cda` koşusunun emir ve işlem kaydından
 sayıldı (aynı koşul).
 
+**Not: düşük tüketimli ev neden standart evden çok kazanıyor?**
+
+Tablodaki sayı evin faturası değil, **P2P'nin eve getirdiği kazançtır**: aynı
+evin P2P'siz faturası eksi P2P'li faturası. Düşük tüketimli bir ev elbette daha
+az fatura öder; soru, komşularla takasın ona ne kadar kazandırdığıdır.
+
+Bir ev iki yoldan kazanır:
+
+- **Satarak:** Güneş paneli olan ev (prosumer) fazlasını şebekeye 1.20 TL'ye
+  vermek yerine komşuya daha yüksek bir fiyata satar.
+- **Alarak:** Ev, şebekeden 3.24 TL'ye almak yerine komşudan daha ucuza alır.
+
+Düşük tüketimli ev kendisi az tükettiği için, panel sahibiyse elinde satacak
+daha çok fazla kalır. Bu yüzden kazancı prosumer tarafında büyür. Panel sahibi
+değilse daha az alır ve daha az kazanır. Ölçüm (30 ajan, `consumption_share`
+0.5, yaz, 3 gün, seed 42–46, ev başına TL):
+
+| Tip | Prosumer | Consumer | Hepsi |
+|---|---|---|---|
+| `standard` | 6.33 (46 ev; 3 günde 54.3 kWh fazla) | 16.58 (29 ev) | 10.30 (%61'i prosumer) |
+| `low_usage` | 13.96 (15 ev; 3 günde 61.4 kWh fazla) | 9.72 (6 ev) | 12.75 (%71'i prosumer) |
+
+- Düşük tüketimli **consumer** standart consumer'dan az kazanıyor (9.72'ye karşı
+  16.58): daha az alıyor, komşudan ucuza alacağı enerji de az.
+- Düşük tüketimli **prosumer** standart prosumer'ın iki katından fazla kazanıyor
+  (13.96'ya karşı 6.33). Ortalamayı yukarı çeken bu.
+- Henüz açıklanmayan kısım: fazlası yalnızca %13 büyük, kazancı iki katı. Muhtemel
+  sebep fazlasının daha büyük kısmını komşuya satabilmesi ve gece daha az alması;
+  bu iki şey ayrıca ölçülmedi.
+- 10 ajanda düşük tüketimli prosumer yalnızca 2 ev (7.24'e karşı standart 8.05);
+  ayrım yapmaya yetmez.
+- "Hepsi" sütunu bütün evlerin ortalamasıdır (12.75). Yukarıdaki tablodaki 13.67
+  önce her seed'in tip ortalamasını, sonra seed'lerin ortalamasını alır; sıralama
+  aynı, rakam biraz farklı.
+
 ### Bulgular ve plandan sapmalar
 
 - **`night_shift` artık bir kayma (kalibrasyon).** Önceki tanım (gece ×1.75,
