@@ -124,11 +124,20 @@ def test_seasonal_solar_winter_below_summer(rng):
 
 
 def test_seasonal_solar_matches_monthly_table(rng):
-    """Expected daily yield (clear sky / mean cloud) follows the Istanbul table."""
+    """Without clouds the daily yield follows the Istanbul table."""
     from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY
 
     july = make_solar(rng, peak_kw=1.0, start_day_of_year=196)
-    assert daily_kwh(july, 0) * 0.9 == pytest.approx(ISTANBUL_KWH_PER_KWP_DAY[6], rel=0.02)
+    assert daily_kwh(july, 0) == pytest.approx(ISTANBUL_KWH_PER_KWP_DAY[6], rel=0.02)
+
+
+@pytest.mark.parametrize("sigma", [0.05, 0.15, 0.3])
+def test_mean_cloud_factor_is_the_clipped_normal_mean(sigma):
+    """The closed form matches a large sample of the factor the profile draws."""
+    from microgrid.profiles.solar import mean_cloud_factor
+
+    sample = np.clip(np.random.default_rng(0).normal(0.9, sigma, 2_000_000), 0.2, 1.0)
+    assert mean_cloud_factor(sigma) == pytest.approx(sample.mean(), abs=5e-4)
 
 
 def test_seasonal_solar_days_get_shorter_after_solstice(rng):

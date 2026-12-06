@@ -321,12 +321,12 @@ def test_pvgis_years_give_the_mean_and_the_spread(tmp_path):
     assert monthly["pvgis_horizontal_kwh_per_kwp_day"].to_numpy() == pytest.approx([4.5] * 12)
 
 
-def test_synthetic_pv_lands_just_under_the_table_it_targets():
-    """The cloud factor is normal(0.9, 0.15) clipped to [0.2, 1]; the clip at
-    1 pulls its mean under 0.9, so every month ends a little below the table."""
+def test_synthetic_pv_lands_on_the_table_it_targets():
+    """The peak is divided by the clipped cloud mean, so a year of the
+    profile meets the monthly table; only the noise of one seed is left."""
     months = validate._per_month(validate.synthetic_pv(seeds=(42,)), validate.STEP_HOURS)
     ratio = months["daily_kwh"].to_numpy() / np.array(ISTANBUL_KWH_PER_KWP_DAY)
-    assert ((ratio > 0.95) & (ratio < 1.0)).all()
+    assert np.abs(ratio - 1).max() < 0.02
 
 
 def test_opsd_consumption_from_cumulative_meters(tmp_path):

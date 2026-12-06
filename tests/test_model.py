@@ -133,45 +133,48 @@ def test_keyword_overrides_win_over_config():
 
 # --- Behavior diversity ----------------------------------------------------
 
-# Recorded on main df443f8, before BehaviorConfig existed: seed 42, summer
-# (day 172), 6 prosumers + 4 consumers, one day. With both shares at 0 the
-# run must still produce exactly these values.
+# Seed 42, summer (day 172), 6 prosumers + 4 consumers, one day. With both
+# shares at 0 the run must produce exactly these values. First recorded on
+# main df443f8, before BehaviorConfig existed; re-recorded on purpose for each
+# calibration stage (Kalibrasyon Planı). Aşama 2, PV table: generation fell by
+# 5.10 / 6.4 * 0.9 / 0.877 = 0.8175 exactly, consumption did not move, so the
+# random stream is the same.
 GOLDEN_KPIS = {
     "cda": {
-        "generation_kwh": 187.8194717666242, "consumption_kwh": 70.75239465742645,
-        "grid_import_kwh": 17.961055770431358, "grid_export_kwh": 118.13685848407921,
-        "local_traded_kwh": 13.262820374401635, "trades": 260,
-        "buy_volume_kwh": 31.223876144832996, "sell_volume_kwh": 131.39967885848085,
-        "grid_dependence": 0.25385792039119476, "trade_success_rate": 0.16311069296365305,
-        "demand_fill_rate": 0.42476534024416435, "community_cost_tl": -78.45490205760477,
-        "violations": 0, "fallback_import_kwh": 0.0, "fallback_export_kwh": 0.0,
-        "fade_loss_kwh": 0.0,
+        "generation_kwh": 153.53567668859557, "consumption_kwh": 70.75239465742645,
+        "grid_import_kwh": 19.562731788256052, "grid_export_kwh": 86.83925003435529,
+        "local_traded_kwh": 12.19269075547373, "trades": 258,
+        "buy_volume_kwh": 31.755422543729786, "sell_volume_kwh": 99.03194078982901,
+        "grid_dependence": 0.276495684463772, "trade_success_rate": 0.186450593462575,
+        "demand_fill_rate": 0.3839561806706684, "community_cost_tl": -35.45363464104883,
+        "violations": 0, "fallback_import_kwh": 0.0,
+        "fallback_export_kwh": 0.0, "fade_loss_kwh": 0.0,
     },
     "logging": {
-        "generation_kwh": 187.8194717666242, "consumption_kwh": 70.75239465742645,
-        "grid_import_kwh": 31.223876144832996, "grid_export_kwh": 131.39967885848085,
+        "generation_kwh": 153.53567668859557, "consumption_kwh": 70.75239465742645,
+        "grid_import_kwh": 31.75542254372978, "grid_export_kwh": 99.03194078982901,
         "local_traded_kwh": 0.0, "trades": 0,
-        "buy_volume_kwh": 31.223876144832996, "sell_volume_kwh": 131.39967885848085,
-        "grid_dependence": 0.4413119343311953, "trade_success_rate": 0.0,
-        "demand_fill_rate": 0.0, "community_cost_tl": -47.95041519648106,
-        "violations": 0, "fallback_import_kwh": 0.0, "fallback_export_kwh": 0.0,
-        "fade_loss_kwh": 0.0,
+        "buy_volume_kwh": 31.755422543729786, "sell_volume_kwh": 99.03194078982901,
+        "grid_dependence": 0.4488247033543564, "trade_success_rate": 0.0,
+        "demand_fill_rate": 0.0, "community_cost_tl": -7.41044590345928,
+        "violations": 0, "fallback_import_kwh": 0.0,
+        "fallback_export_kwh": 0.0, "fade_loss_kwh": 0.0,
     },
 }  # fmt: skip
 # Per agent and column: (sum over the day, step 48 at 12:00, step 80 at 20:00).
 # Backend independent except CashTL.
 GOLDEN_AGENTS = {
     "Prosumer-1": {
-        "Generation": (34.05604364514279, 0.9605775994865694, 0.08748225540079914),
+        "Generation": (27.839593292491166, 0.7852377091781659, 0.0715136037540122),
         "Consumption": (6.1483646958836715, 0.025399206282214898, 0.1483863102302556),
-        "Residual": (24.735978673811367, 0.7967840329144599, -0.0014482987282094656),
-        "SoC": (69.30263302913602, 0.8373405912810968, 0.9235198732866564),
+        "Residual": (18.690872728603082, 0.6097341813764885, -0.003400843145227178),
+        "SoC": (67.55126337909155, 0.7963250407880736, 0.904651523870147),
     },
     "Prosumer-3": {
-        "Generation": (26.103358238766695, 0.7650313171072448, 0.06604785419043324),
+        "Generation": (21.33855842174753, 0.6253856421552406, 0.05399175011821045),
         "Consumption": (8.400147856931419, 0.038069239782496656, 0.2043867049082985),
-        "Residual": (15.303893275896176, 0.5431173518082063, -0.00983472695176768),
-        "SoC": (64.91110625128454, 0.7524811770463579, 0.876026753829468),
+        "Residual": (10.896991817172824, 0.4055670751892431, -0.018409884140679317),
+        "SoC": (62.40695931158864, 0.7042040124791094, 0.8320389493018134),
     },
     "Consumer-7": {
         "Generation": (0.0, 0.0, 0.0),
@@ -182,13 +185,13 @@ GOLDEN_AGENTS = {
 }
 GOLDEN_CASH = {
     "cda": {
-        "Prosumer-1": (1306.1825458039211, 10.965471942515485, 31.786737889307716),
-        "Prosumer-3": (669.4850296228366, 4.266676467467036, 18.169174435475345),
-        "Consumer-7": (-759.3222681710852, -7.756696538089972, -13.522392300142549),
+        "Prosumer-1": (977.613724487551, 8.110267857894616, 24.096753527981893),
+        "Prosumer-3": (444.98970496203145, 2.5913944197864414, 12.923973146616563),
+        "Consumer-7": (-782.9461858980806, -7.968154905865565, -14.219809481495393),
     },
     "logging": {
-        "Prosumer-1": (1162.978369514538, 8.984035035942275, 28.941494972875454),
-        "Prosumer-3": (627.8217050403712, 3.6773199639752194, 17.298898118638053),
+        "Prosumer-1": (854.2197122668831, 6.364266687707169, 21.709584928520812),
+        "Prosumer-3": (399.29264293402275, 1.9401600033157975, 11.978519564667305),
         "Consumer-7": (-970.9541921545982, -9.874558435061074, -18.577730829959226),
     },
 }
