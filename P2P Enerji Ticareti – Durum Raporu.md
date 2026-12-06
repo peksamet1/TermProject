@@ -10,14 +10,16 @@ Faz 1 bitti: tüm kod tek ve çalışan bir `main` dalında, 58 testin hepsi ge�
 
 **Güncelleme (5 Aralık 2026) — web simülatörü (`web-sync` dalı).** `web/index.html` Python'un güncel kurallarına getirildi: davranış tipleri (oranla ya da ev başına elle), gece satıcısı, dakikalık batarya slotu, CDA eşleşme oranı ve tip faturaları. Python kodu değişmedi. Yeni `tests/test_web.py` bir Python koşusunun izini sayfanın motoruna verip her adımı karşılaştırıyor; bu test web'de Faz 6'dan beri duran bir hatayı buldu (eşik altı artık iki kez ödeniyordu, düzeltildi). Aynı seed iki tarafta yine farklı rakam verir (rastgele sayı üreteçleri farklı); rapordaki sayılar Python'dan gelir. Kontrol: 433 test geçiyor, 6 yavaş test ayrıca geçiyor. Ayrıntılar `web/README.md`'de.
 
-Final rapor için cümle (koşul: sentetik, 10 ajan, 3 gün, yaz, seed 42–46): "Varsayılan senaryoda fiyat eşleşmeyi kısıtlamıyor (eşleşme oranı 1.0). Hanelerin %20'si farklı ticaret davranışı gösterdiğinde eşleşme oranı 0.999'a, en kötü adımda 0.917'ye düşüyor. CDA'nın fiyat önceliği pahalı satanları dışarıda bırakıyor: hanelerin yarısı tip aldığında fırsatçı satıcı sunduğu 87.6 kWh'nin yalnızca 2.8 kWh'ini, gece satıcısı 146.6 kWh'nin 18.9 kWh'ini yerelde satabildi."
+**Güncelleme (7 Aralık 2026) — model doğrulama ve kalibrasyon (`validation` PR #15, `calibration` dalı).** Sentetik profiller gerçek veriyle karşılaştırıldı (`experiments/validate.py`): PV yazın PVGIS'in %15–22 üstündeydi, tüketim eğrisi EPİAŞ mesken profilinden çok daha sivriydi (öğle payı %10'a karşı %21–24). Ekip kararıyla (Erol, Kutluay; 6 Aralık) model düzeltildi: PV tablosu PVGIS İstanbul 2005–2023, tüketim EPİAŞ İstanbul eğrisi × 6.89 kWh/gün, evler arası seviye/kayma/günlük etkinlik farkı, perakende 3.24 TL/kWh. Faz 6 yeniden koşuldu: bağımlılık azalması yazın %47.7 → %54.3 ± 3.1, kışın %10.0 → %24.6 ± 2.3 (10 ajan, 3 gün, seed 42–49). Öncesi/sonrası tablosu, kaynaklar ve kısıtlar README'nin "Kalibrasyon" bölümünde. Kontrol: 461 test geçiyor, 6 yavaş test ayrıca geçiyor.
+
+Final rapor için cümle (koşul: sentetik, kalibre edilmiş model, 10 ajan, 3 gün, yaz, seed 42–46): "Varsayılan senaryoda fiyat eşleşmeyi kısıtlamıyor (eşleşme oranı 1.0). Hanelerin %20'si farklı ticaret davranışı gösterdiğinde en kötü adımda eşleşme oranı 0.861'e düşüyor. CDA'nın fiyat önceliği pahalı satanları dışarıda bırakıyor: hanelerin yarısı tip aldığında fırsatçı satıcı sunduğu 65.6 kWh'nin yalnızca 1.2 kWh'ini, gece satıcısı 112.0 kWh'nin 29.7 kWh'ini yerelde satabildi."
 
 ## Fazların durumu
 
 | Faz | Ne yapıyor | Lider | Durum |
 | --- | --- | --- | --- |
 | 1 | Gereksinimler, tek kod tabanı, ortak veri yapıları | Tüm ekip | Bitti |
-| 2 | Ajanlar ve enerji profilleri (Mesa) | Erol | Çekirdek, veri hattı ve SoC'ye duyarlı pay/fiyat bitti; davranış çeşitliliği (tüketim ve ticaret tipleri) `behaviors` dalında |
+| 2 | Ajanlar ve enerji profilleri (Mesa) | Erol | Çekirdek, veri hattı, SoC'ye duyarlı pay/fiyat ve davranış çeşitliliği bitti; profiller PVGIS ve EPİAŞ'a kalibre (`calibration` dalı) |
 | 3 | Ajanlar arası mesajlaşma (ZeroMQ) | Kutluay | Bitti; açık not: Windows'ta 50 düğüm tcp (aşağıda) |
 | 4 | Alım-satım eşleştirmesi (CDA) | Yusuf | Bitti: `cda_zmq`, TRADE/NACK, grid fallback |
 | 5 | Batarya fiziği (SimPy) ve performans testleri | Erol + Kutluay | Bitti (PR #8 fizik, PR #9 performans) |
@@ -81,12 +83,18 @@ En büyük risk zaman: M2 için Faz 3 ve Faz 4'ün Kasım 2026'da bitmiş olmas�
 
   60 sn içinde tamamlanırsa sorun yalnızca yavaşlıktır; Windows için süre ya da `inproc` önerisi yazılır. Tamamlanmazsa Windows'a özgü bir engel vardır ve cevap `inproc` olur. O zamana kadar Windows'ta 30 düğümün üstünde `transport="inproc"` kullanılır. İlgili test (`test_large_mesh_is_lossless[50-tcp]`) yalnızca Windows'ta `xfail` olarak işaretli; sonuç gelince bu işaret de güncellenir. Faz 4'ü etkilemez: simülasyon varsayılan olarak 10 ajanla koşuyor.
 - ~~**Doğrulanmamış rakamlar:**~~ **Kapandı (25 Ekim 2026).** İletişim katmanının rakamları (50 düğüm, mesaj kaybı 0) artık repodaki `experiments/comm_scale.py` ile üretiliyor ve koşuluyla README ile Mimari 4.7'de yazılı. Prototipin adım süresi rakamları (\~5 / \~150 ms) ölçülenden yüksekti; ölçülen esas alındı. Mimari 4.7'deki CDA kopyaları ve SimPy iddiaları Faz 4 ve 5'te yeniden üretilecek; onlar hâlâ doğrulanmamış.
-- **Davranış çeşitliliğinin bulguları (5 Aralık 2026, sentetik, 10 ajan, 3 gün, seed 42–46).**
-  - Eşleşme oranı düşük değil: ticaret tipleri açıkken de her adım 0.5 eşiğinin üstünde (en kötü adım 0.617, `trading_share` 0.3). Jüri "CDA neden" diye sorarsa cevap: fiyat eşleşebilecek hacmi belirliyor (marj 0.75'te azalma %47.2 → %41.8, 1.0'da %0); CDA'nın sıralı eşleştirmesi yalnızca karışık tiplerde ve az bir hacim kaçırıyor.
-  - Spekülatif tipler kazanmıyor: gece satıcısı ve fırsatçı satıcı standart evden az tasarruf ediyor; kışın gece satıcısının tasarrufu 0.01 TL.
-  - Çeşitlilik bağımlılık azalmasını artırmadı (oran 0 → 0.5'te %47.2 → %44.7 ve %43.9); fark yaklaşık 1–2 sapma, beş seed'le eğilim söylenemez.
+- **Davranış çeşitliliğinin bulguları (7 Aralık 2026, kalibre edilmiş model, sentetik, 10 ajan, 3 gün, seed 42–46; ilk ölçüm 5 Aralık'ta eski modelle yapılmıştı, eğilimler aynı kaldı).**
+  - Eşleşme oranı düşük değil: ticaret tipleri açıkken de her adım 0.5 eşiğinin üstünde (en kötü adım 0.608, `trading_share` 0.3). Jüri "CDA neden" diye sorarsa cevap: fiyat eşleşebilecek hacmi belirliyor (marj 0.75'te azalma %53.7 → %49.3, 1.0'da %0.2); CDA'nın sıralı eşleştirmesi yalnızca karışık tiplerde ve az bir hacim kaçırıyor.
+  - Spekülatif tipler kazanmıyor: gece satıcısı ve fırsatçı satıcı standart evden az tasarruf ediyor (8.70 ve 2.30 TL, standart 9.07); kışın gece satıcısının tasarrufu 1.14 TL.
+  - Çeşitlilik bağımlılık azalmasını artırmadı (oran 0 → 0.5'te %53.7 → %51.5 ve %50.9); fark yaklaşık bir sapma, beş seed'le eğilim söylenemez.
   - Küçük örnek: 10 evde bazı tipler beş seed boyunca 1–2 kez atanıyor (`opportunist` 1, `night_seller` 2). Tip bazlı sıralama zayıf kanıt; gerekirse 30 ajanla bir kontrol koşusu yapılmalı (henüz yapılmadı).
   - Bütün tip parametreleri varsayım; jüride kaynak sorulabilir. Kaynak bulunursa README'deki varsayımlar tablosuna yazılır.
-  - `night_shift`'in gece yükü standart evin ~1.57 katı, adındaki 1.75 değil: standart evin sabah zirvesi gece penceresinin son saatlerini de yüklüyor. Rakam değiştirilmedi, sebebi README'de.
+  - ~~`night_shift`'in gece yükü standart evin ~1.57 katı.~~ **Kapandı (7 Aralık 2026, kalibrasyon).** Tip artık standart günün 9 saat kaymış hâli; eski tanım kaldırılan sabah tepesine bağlıydı.
+  - `low_usage` artık bir kaynağa dayanıyor (Almanya/Hollanda tek kişilik hane oranı, ×0.65); diğer tip parametreleri hâlâ varsayım.
+- **Kalibrasyonun açık kısıtları (7 Aralık 2026).** Ayrıntılar README "Kalibrasyon → Kısıtlar".
+  - Meskende mahsuplaşma aylık, model 15 dakikalık; yalnızca TL'yi etkiler, ölçülmedi.
+  - Geri alım fiyatının 2026 kaynağı bulunamadı; 1.20 korunuyor, 0.494 duyarlılık olarak koşuldu (azalma aynı, tasarruf 95.5 → 128.5 TL).
+  - Evler arası fark (seviye CV 0.3, ±1 saat, günde 4 etkinlik) varsayım; etkinlik payı 5 Alman evine göre ayarlandı. İki duyarlılık azalmayı en çok ~2 puan oynatıyor.
+  - Gerçek profil koşusu (`--profiles`) ve Faz 5 performans tablosu kalibrasyondan önce alındı, yeniden koşulmadı.
   - ~~`web/index.html` davranış tiplerini içermiyor.~~ **Kapandı (5 Aralık 2026, `web-sync`).** Sayfa tipleri içeriyor; kural eşdeğerliğini `tests/test_web.py` sınıyor. Kalan fark: aynı seed farklı rakam verir, sayfa ölçüm kaynağı değildir.
 - **Faz 4 için zaman aşımı payı:** 50 düğümde herkesin herkese istek attığı turda yanıt süresi p95 472 ms (5 tur), bağlantıların henüz kurulmadığı ilk turda 525 ms ve tur süresi 692 ms; varsayılan zaman aşımı 1 sn. Handler gerçek CDA doğrulaması yaptığında yeniden ölçülmeli.
