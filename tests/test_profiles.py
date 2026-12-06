@@ -4,7 +4,13 @@ import numpy as np
 import pytest
 
 from microgrid.config import CONSUMPTION_TYPES, BehaviorConfig
-from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
+from microgrid.profiles.consumption import (
+    DAILY_KWH,
+    DEFAULT_MONTH,
+    EPIAS_ISTANBUL_HOURLY_SHARE,
+    ConsumptionProfile,
+    profile_for,
+)
 from microgrid.profiles.solar import SolarProfile
 
 STEP_HOURS = 0.25
@@ -87,10 +93,95 @@ def test_consumption_always_positive(rng):
 
 
 def test_consumption_daily_total_matches_turkish_average(rng):
-    """Default household uses ~200 kWh/month, i.e. ~6.6 kWh per day."""
-    profile = make_consumption(rng)
-    daily_kwh = sum(profile.energy_at(s) for s in range(STEPS_PER_DAY))
-    assert daily_kwh == pytest.approx(6.6, abs=0.3)
+    """Without noise a day holds exactly the average Turkish home's energy
+    (2516 kWh a year, 6.89 kWh a day), in every month and at any shift."""
+    for day in (1, 172, 355):
+        for shift in (0.0, -1.0, 9.0):
+            profile = make_consumption(rng, start_day_of_year=day, shift_hours=shift)
+            assert sum(series(profile)) == pytest.approx(DAILY_KWH, rel=1e-12)
+    assert DAILY_KWH == pytest.approx(66.20e9 / 26_309_332 / 365, abs=0.005)
+
+
+def test_consumption_follows_the_epias_hour_shares(rng):
+    """Each clock hour holds the table's share of the day; a profile without
+    a date uses July; the month follows the simulated day."""
+    def hourly(profile, day=0):
+        values = [profile.energy_at(day * STEPS_PER_DAY + s) for s in range(STEPS_PER_DAY)]
+        return [sum(values[4 * h : 4 * h + 4]) for h in range(24)]
+
+    def expected(month):
+        row = EPIAS_ISTANBUL_HOURLY_SHARE[month]
+        return [DAILY_KWH * share / sum(row) for share in row]
+
+    assert hourly(make_consumption(rng)) == pytest.approx(expected(DEFAULT_MONTH), rel=1e-12)
+    assert DEFAULT_MONTH == 6
+    december = make_consumption(rng, start_day_of_year=365)
+    assert hourly(december) == pytest.approx(expected(11), rel=1e-12)
+    assert hourly(december, day=1) == pytest.approx(expected(0), rel=1e-12)  # wraps to January
+
+
+def test_consumption_shift_moves_the_day_and_wraps(rng):
+    plain = series(make_consumption(rng))
+    later = series(make_consumption(rng, shift_hours=1.25))
+    earlier = series(make_consumption(rng, shift_hours=-0.5))
+    for s in range(STEPS_PER_DAY):
+        assert later[s] == pytest.approx(plain[(s - 5) % STEPS_PER_DAY], rel=1e-12)
+        assert earlier[s] == pytest.approx(plain[(s + 2) % STEPS_PER_DAY], rel=1e-12)
+
+
+def activity_profile(rng, entropy=7, **overrides) -> ConsumptionProfile:
+    params = dict(event_share=0.3, events_per_day=4, event_entropy=entropy)
+    params.update(overrides)
+    return make_consumption(rng, **params)
+
+
+def test_activities_keep_each_day_and_are_peakier(rng):
+    """A day with activities holds the same energy; its highest hour is far
+    above the curve's (~1.2x the mean hour)."""
+    plain = make_consumption(rng)
+    profile = activity_profile(rng)
+    for day in range(5):
+        values = [profile.energy_at(day * STEPS_PER_DAY + s) for s in range(STEPS_PER_DAY)]
+        assert sum(values) == pytest.approx(DAILY_KWH, rel=1e-12)
+        hours = [sum(values[4 * h : 4 * h + 4]) for h in range(24)]
+        assert max(hours) / (DAILY_KWH / 24) > 1.5 * max(hours_of(plain)) / (DAILY_KWH / 24)
+        assert sum(e > 0 for e in profile.day_events(day)) <= 4
+
+
+def hours_of(profile) -> list[float]:
+    values = series(profile)
+    return [sum(values[4 * h : 4 * h + 4]) for h in range(24)]
+
+
+def test_activities_average_to_the_curve(rng):
+    """Activity hours are drawn with the curve's probability: over many days
+    the mean day is the curve, hour by hour."""
+    profile = activity_profile(rng, shift_hours=1.0)
+    days = 3000
+    mean = np.zeros(24)
+    for day in range(days):
+        mean += np.array(profile.day_events(day))
+    mean /= days
+    shifted = hours_of(make_consumption(rng, shift_hours=1.0))
+    expected = 0.3 * np.array(shifted)
+    assert mean == pytest.approx(expected, abs=0.012)  # ~4 sigma of the sample mean
+
+
+def test_activities_do_not_depend_on_call_order_or_the_shared_rng():
+    """A day's activities come from the home's seed and the day number:
+    asked in any order they are the same, and the shared rng is untouched."""
+    forward = activity_profile(np.random.default_rng(1))
+    backward = activity_profile(np.random.default_rng(1))
+    first = [forward.day_events(d) for d in range(4)]
+    last = [backward.day_events(d) for d in reversed(range(4))][::-1]
+    assert first == last
+    other = activity_profile(np.random.default_rng(1), entropy=8)
+    assert [other.day_events(d) for d in range(4)] != first
+    counter = CountingRng()
+    profile = activity_profile(counter, noise_sigma_kw=0.02)
+    for step in range(2 * STEPS_PER_DAY):
+        profile.energy_at(step)
+    assert counter.draws == 2 * STEPS_PER_DAY
 
 
 def test_consumption_evening_peak_dominates(rng):
@@ -119,11 +210,20 @@ def test_seasonal_solar_winter_below_summer(rng):
 
 
 def test_seasonal_solar_matches_monthly_table(rng):
-    """Expected daily yield (clear sky / mean cloud) follows the Istanbul table."""
+    """Without clouds the daily yield follows the Istanbul table."""
     from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY
 
     july = make_solar(rng, peak_kw=1.0, start_day_of_year=196)
-    assert daily_kwh(july, 0) * 0.9 == pytest.approx(ISTANBUL_KWH_PER_KWP_DAY[6], rel=0.02)
+    assert daily_kwh(july, 0) == pytest.approx(ISTANBUL_KWH_PER_KWP_DAY[6], rel=0.02)
+
+
+@pytest.mark.parametrize("sigma", [0.05, 0.15, 0.3])
+def test_mean_cloud_factor_is_the_clipped_normal_mean(sigma):
+    """The closed form matches a large sample of the factor the profile draws."""
+    from microgrid.profiles.solar import mean_cloud_factor
+
+    sample = np.clip(np.random.default_rng(0).normal(0.9, sigma, 2_000_000), 0.2, 1.0)
+    assert mean_cloud_factor(sigma) == pytest.approx(sample.mean(), abs=5e-4)
 
 
 def test_seasonal_solar_days_get_shorter_after_solstice(rng):
@@ -156,22 +256,16 @@ def test_invalid_params_rejected(rng):
 # --- Consumption behavior types -------------------------------------------
 
 
-def typed_consumption(rng, name: str, **overrides) -> ConsumptionProfile:
+def typed_consumption(rng, name: str, scale: float = 1.0, noise_sigma_kw: float = 0.0) -> ConsumptionProfile:
     """Profile of one consumption type, mapped as MicrogridModel maps it."""
-    b = BehaviorConfig().consumption_types[name]
-    params = dict(
-        scale=b.scale,
-        morning_peak_kw=MORNING_PEAK_KW * b.morning_peak_factor,
-        evening_peak_kw=EVENING_PEAK_KW * b.evening_peak_factor,
-        window_start_hour=b.window_start_hour,
-        window_end_hour=b.window_end_hour,
-        window_factor=b.window_factor,
-        extra_peak_kw=b.extra_peak_kw,
-        extra_peak_hour=b.extra_peak_hour,
-        extra_peak_sigma_hours=b.extra_peak_sigma_hours,
+    return profile_for(
+        BehaviorConfig().consumption_types[name],
+        step_hours=STEP_HOURS,
+        steps_per_day=STEPS_PER_DAY,
+        rng=rng,
+        scale=scale,
+        noise_sigma_kw=noise_sigma_kw,
     )
-    params.update(overrides)
-    return make_consumption(rng, **params)
 
 
 def series(profile) -> list[float]:
@@ -197,11 +291,9 @@ def test_standard_type_is_the_default_profile_bit_for_bit():
 
 
 def test_window_multiplies_the_load_and_wraps_past_midnight(rng):
-    plain = series(make_consumption(rng, morning_peak_kw=0.0))
+    plain = series(make_consumption(rng))
     night = series(
-        make_consumption(
-            rng, morning_peak_kw=0.0, window_start_hour=22.0, window_end_hour=6.0, window_factor=1.75
-        )
+        make_consumption(rng, window_start_hour=22.0, window_end_hour=6.0, window_factor=1.75)
     )
     for h, p, n in zip(hours(), plain, night):
         in_window = h >= 22.0 or h < 6.0
@@ -209,16 +301,15 @@ def test_window_multiplies_the_load_and_wraps_past_midnight(rng):
     assert window_sum(night, 22, 6) == pytest.approx(1.75 * window_sum(plain, 22, 6))
 
 
-def test_night_shift_loads_the_night_and_skips_the_morning_peak(rng):
+def test_night_shift_is_the_standard_day_nine_hours_later(rng):
     standard = series(make_consumption(rng))
-    no_morning = series(make_consumption(rng, morning_peak_kw=0.0))
     night = series(typed_consumption(rng, "night_shift"))
-    # Exactly 1.75x a home without the morning peak. Against the standard
-    # home it is less (~1.57x): the 07:30 peak (sigma 1.5 h) still loads
-    # 04:00-06:00, and the night shift worker drops it.
-    assert window_sum(night, 22, 6) == pytest.approx(1.75 * window_sum(no_morning, 22, 6))
-    assert window_sum(night, 22, 6) > 1.5 * window_sum(standard, 22, 6)
-    assert night[30] < standard[30]  # 07:30, asleep
+    for s in range(STEPS_PER_DAY):
+        assert night[s] == pytest.approx(standard[(s - 36) % STEPS_PER_DAY], rel=1e-12)
+    # Asleep in the morning, awake overnight; the day's energy is the same.
+    assert window_sum(night, 8, 12) < window_sum(standard, 8, 12)
+    assert window_sum(night, 0, 6) > window_sum(standard, 0, 6)
+    assert sum(night) == pytest.approx(sum(standard))
 
 
 def test_home_office_raises_the_office_hours_load(rng):
@@ -239,7 +330,7 @@ def test_ev_owner_adds_the_charging_peak(rng):
 def test_low_usage_is_below_standard(rng):
     standard = sum(series(make_consumption(rng)))
     low = sum(series(typed_consumption(rng, "low_usage")))
-    assert low < 0.6 * standard
+    assert low == pytest.approx(0.65 * standard)
 
 
 class CountingRng:
@@ -273,3 +364,21 @@ def test_invalid_behavior_params_rejected(rng):
         make_consumption(rng, extra_peak_kw=-1.0)
     with pytest.raises(ValueError):
         make_consumption(rng, extra_peak_sigma_hours=0.0)
+    with pytest.raises(ValueError):
+        make_consumption(rng, event_share=0.3, events_per_day=4)  # no seed of its own
+    with pytest.raises(ValueError):
+        make_consumption(rng, event_share=1.0, events_per_day=4, event_entropy=1)
+    with pytest.raises(ValueError):
+        make_consumption(rng, start_day_of_year=366)
+    with pytest.raises(ValueError):
+        make_consumption(rng, shift_hours=math.inf)
+
+
+def test_epias_table_has_a_day_of_shares_per_month():
+    """Twelve months of 24 positive hourly shares, each month summing to 1
+    up to the six-decimal rounding; flat, as an aggregate of many homes is."""
+    table = np.array(EPIAS_ISTANBUL_HOURLY_SHARE)
+    assert table.shape == (12, 24)
+    assert (table > 0).all()
+    assert np.abs(table.sum(axis=1) - 1).max() < 5e-6
+    assert table.max() / table.min() < 2.5

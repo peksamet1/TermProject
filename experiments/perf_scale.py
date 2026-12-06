@@ -124,10 +124,13 @@ def make_config(
     pv_peak_kw: float | None = None,
     battery_capacity_kwh: float | None = None,
     retail_tl_per_kwh: float | None = None,
+    feed_in_tl_per_kwh: float | None = None,
     prosumer_share: float | None = None,
     consumption_share: float | None = None,
     trading_share: float | None = None,
     margin: float | None = None,
+    level_cv: float | None = None,
+    event_share: float | None = None,
 ) -> SimulationConfig:
     """One run's config. Keyword overrides are the Phase 6 sensitivity knobs.
 
@@ -160,10 +163,13 @@ def make_config(
         if battery_capacity_kwh <= 0:
             raise ValueError("battery_capacity_kwh must be positive")
         config.battery = BatteryConfig(capacity_kwh=battery_capacity_kwh)
-    if retail_tl_per_kwh is not None:
-        if retail_tl_per_kwh <= config.tariff.feed_in_tl_per_kwh:
+    if retail_tl_per_kwh is not None or feed_in_tl_per_kwh is not None:
+        tariff = TariffConfig()
+        retail = tariff.retail_tl_per_kwh if retail_tl_per_kwh is None else retail_tl_per_kwh
+        feed_in = tariff.feed_in_tl_per_kwh if feed_in_tl_per_kwh is None else feed_in_tl_per_kwh
+        if not 0 <= feed_in < retail:
             raise ValueError("retail price must be above the feed-in price")
-        config.tariff = TariffConfig(retail_tl_per_kwh=retail_tl_per_kwh)
+        config.tariff = TariffConfig(feed_in_tl_per_kwh=feed_in, retail_tl_per_kwh=retail)
     if consumption_share is not None or trading_share is not None:
         config.behavior = BehaviorConfig(
             consumption_share=consumption_share or 0.0, trading_share=trading_share or 0.0
@@ -172,6 +178,14 @@ def make_config(
         types = config.behavior.trading_types
         types[STANDARD] = dataclasses.replace(types[STANDARD], sell_margin=margin, buy_margin=margin)
         config.behavior.validate()
+    if level_cv is not None or event_share is not None:
+        spread = config.home_spread
+        config.home_spread = dataclasses.replace(
+            spread,
+            level_cv=spread.level_cv if level_cv is None else level_cv,
+            event_share=spread.event_share if event_share is None else event_share,
+        )
+        config.home_spread.validate()
     if profiles:
         config.profile_source = "csv"
         config.profile_csv_path = profiles

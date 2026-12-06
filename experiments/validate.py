@@ -28,11 +28,16 @@ also shown without them.
 - Load, Turkey: EPİAŞ weighted profile coefficients for 2021, residential
   single-time group: the share of a month's energy in each hour, per
   distribution company. An aggregate of many homes, so it is smoother than
-  one home; it is the curve to compare the community total with.
-- What if: the same ``MicrogridModel`` with two settings it already has, the
-  PV peak power scaled to PVGIS and the standard home's peak factors and
-  window fitted to the EPİAŞ shape, to measure how much the two gaps move
-  the Phase 6 result. It changes run settings only, never the model.
+  one home; it is the curve to compare the community total with. With all
+  twelve months, the Istanbul shares are also written as the constant the
+  model's base load curve uses (``load_table.py.txt``, Kalibrasyon Planı).
+- Community: a thousand standard homes built by ``MicrogridModel``; the
+  mean of their noise-free days against the EPİAŞ curve the model starts
+  from, and the spread between them (Kalibrasyon Planı, Aşama 3).
+- What if: the same ``MicrogridModel`` with settings it already has, the PV
+  peak power scaled to PVGIS and the 2026 tariff. It changes run settings
+  only, never the model. (Until Kalibrasyon Planı, Aşama 3 it also fitted
+  the standard home to the EPİAŞ shape; the model now uses that curve.)
 
 Run from the repo root once the data is downloaded (see data/README.md):
 
@@ -40,14 +45,14 @@ Run from the repo root once the data is downloaded (see data/README.md):
 
 writes ``results/validation/``: ``pv_monthly.csv``, ``pv_years.csv``, ``load_shape.csv``,
 ``load_homes.csv``, ``epias_shape.csv``, ``whatif_runs.csv``, ``pv.png``, ``load.png``,
-``epias.png`` and ``summary.md``. Reading the twelve EPİAŞ workbooks takes about
+``epias.png``, ``community.csv``, ``summary.md`` and, with a full EPİAŞ year,
+``load_table.py.txt``. Reading the twelve EPİAŞ workbooks takes about
 a minute; ``--skip-whatif`` leaves out the model runs.
 """
 
 from __future__ import annotations
 
 import argparse
-import itertools
 import statistics
 import xml.etree.ElementTree as ET
 import zipfile
@@ -57,10 +62,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from microgrid.config import STANDARD, ConsumptionBehavior, TariffConfig
+from microgrid.config import ConsumptionBehavior, HomeSpreadConfig, TariffConfig
 from microgrid.metrics import reduction_pct, run_kpis
 from microgrid.model import MicrogridModel
-from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
+from microgrid.profiles.consumption import EPIAS_ISTANBUL_HOURLY_SHARE, profile_for
 from microgrid.profiles.real_data import ISTANBUL_UTC_OFFSET, read_pvgis
 from microgrid.profiles.solar import ISTANBUL_KWH_PER_KWP_DAY, SolarProfile, month_of_day
 
@@ -75,8 +80,8 @@ STEPS_PER_DAY = 96
 STEP_HOURS = 24 / STEPS_PER_DAY
 SEASONS = {"summer": (6, 7, 8), "winter": (12, 1, 2)}
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-# The per-home load scale is uniform(0.7, 1.3): its coefficient of variation.
-SYNTHETIC_HOME_CV = (0.6 / 12**0.5) / 1.0
+# First day of each month (non-leap): a profile started there uses that month.
+_MONTH_START = (1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335)
 # A 15-minute reading above this (40 kW) is a meter glitch, not a load.
 MAX_STEP_KWH = 10.0
 
@@ -229,22 +234,23 @@ def hourly_shares(load: pd.Series) -> pd.DataFrame:
     return by_hour.div(by_hour.sum(axis=1), axis=0)
 
 
-def synthetic_load_day(behavior: ConsumptionBehavior | None = None) -> pd.Series:
-    """A home's noise-free day, kWh per hour, for home scale 1. The behavior
-    (standard when None) is turned into a profile the way
-    ``MicrogridModel._make_consumption_profile`` does it."""
-    b = behavior or ConsumptionBehavior()
-    profile = ConsumptionProfile(
-        step_hours=STEP_HOURS, steps_per_day=STEPS_PER_DAY, rng=np.random.default_rng(0),
-        noise_sigma_kw=0.0, scale=b.scale,
-        morning_peak_kw=MORNING_PEAK_KW * b.morning_peak_factor,
-        evening_peak_kw=EVENING_PEAK_KW * b.evening_peak_factor,
-        window_start_hour=b.window_start_hour, window_end_hour=b.window_end_hour,
-        window_factor=b.window_factor, extra_peak_kw=b.extra_peak_kw,
-        extra_peak_hour=b.extra_peak_hour, extra_peak_sigma_hours=b.extra_peak_sigma_hours,
+def synthetic_load_day(behavior: ConsumptionBehavior | None = None, month: int = 6) -> pd.Series:
+    """A home's noise-free day in ``month`` (0-11), kWh per hour, with no
+    per-home variation (scale 1, no shift, no activities). The behavior
+    (standard when None) becomes a profile through ``profile_for``, as in
+    ``MicrogridModel._make_consumption_profile``."""
+    profile = profile_for(
+        behavior or ConsumptionBehavior(), step_hours=STEP_HOURS, steps_per_day=STEPS_PER_DAY,
+        rng=np.random.default_rng(0), start_day_of_year=_MONTH_START[month], noise_sigma_kw=0.0,
     )
     steps = pd.Series([profile.energy_at(t) for t in range(STEPS_PER_DAY)])
     return steps.groupby(steps.index // 4).sum()
+
+
+def synthetic_shares(months) -> np.ndarray:
+    """Mean hourly shares of the standard day over ``months`` (1-12)."""
+    days = [synthetic_load_day(month=m - 1).to_numpy() for m in months]
+    return np.mean([d / d.sum() for d in days], axis=0)
 
 
 def _shape_stats(shares: np.ndarray, reference: np.ndarray) -> dict:
@@ -260,10 +266,10 @@ def _shape_stats(shares: np.ndarray, reference: np.ndarray) -> dict:
 def load_comparison(load: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(shape table, per-home table). Shapes: the synthetic day and every
     home, for the whole year and each season, hours as columns 0-23."""
-    synthetic = synthetic_load_day()
-    reference = (synthetic / synthetic.sum()).to_numpy()
-    shapes = [{"source": "synthetic", "season": "all", **_shape_stats(reference, reference),
-               **{str(h): reference[h] for h in range(24)}}]
+    seasons = {"all": tuple(range(1, 13)), **SEASONS}
+    references = {season: synthetic_shares(months) for season, months in seasons.items()}
+    shapes = [{"source": "synthetic", "season": season, **_shape_stats(ref, ref), **{str(h): ref[h] for h in range(24)}}
+              for season, ref in references.items()]
     homes = []
     for name in load.columns:
         series = load[name].dropna()
@@ -274,12 +280,12 @@ def load_comparison(load: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
             row[f"daily_kwh_{season}"] = float(daily[np.isin(months, chosen)].mean())
         homes.append(row)
         shares = hourly_shares(series)
-        for season, chosen in {"all": tuple(range(1, 13)), **SEASONS}.items():
+        for season, chosen in seasons.items():
             picked = shares[pd.to_datetime(pd.Series(shares.index)).dt.month.isin(chosen).to_numpy()]
             if picked.empty:
                 continue
             mean = picked.mean().reindex(range(24)).to_numpy()
-            shapes.append({"source": name, "season": season, **_shape_stats(mean, reference),
+            shapes.append({"source": name, "season": season, **_shape_stats(mean, references[season]),
                            **{str(h): mean[h] for h in range(24)}})
     return pd.DataFrame(shapes), pd.DataFrame(homes)
 
@@ -339,13 +345,15 @@ def epias_shape(frame: pd.DataFrame, orgs=None) -> np.ndarray:
 
 
 def epias_comparison(paths: list[Path]) -> pd.DataFrame:
-    """Per month: Turkey (all companies) and Istanbul against the synthetic day."""
-    synthetic = synthetic_load_day()
-    reference = (synthetic / synthetic.sum()).to_numpy()
+    """Per month: Turkey (all companies) and Istanbul against the synthetic
+    day of the same month. Since Kalibrasyon Planı, Aşama 3 the model's curve
+    is the Istanbul one, so that row checks the copy, the Turkey row the
+    choice of region."""
     rows = []
     for path in sorted(paths):
         frame = read_epias(path)
         month = int(frame["time"].dt.month.mode()[0])
+        reference = synthetic_shares([month])
         for region, orgs in (("turkey", None), ("istanbul", ISTANBUL_ORGS)):
             present = frame["org"].nunique() if orgs is None else int(frame["org"].isin(orgs).groupby(frame["org"]).any().sum())
             if present == 0:
@@ -357,85 +365,130 @@ def epias_comparison(paths: list[Path]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# --- What if: the run with the PV and load the data point to ----------------
-# Not a change to the model: the same MicrogridModel with two settings it
-# already has, so the effect of the two gaps found above can be measured.
+def load_table(epias: pd.DataFrame, region: str = "istanbul") -> np.ndarray:
+    """12 x 24 hourly shares, one row per month (January first), for the
+    model's base load curve (Kalibrasyon Planı, Aşama 1). All twelve months
+    are needed: a missing one would leave a hole in the model's year."""
+    rows = epias[epias["region"] == region].sort_values("month")
+    if rows["month"].tolist() != list(range(1, 13)):
+        raise ValueError(f"{region}: need all twelve months, got {rows['month'].tolist()}")
+    return rows[[str(h) for h in range(24)]].to_numpy()
+
+
+def load_table_source(table: np.ndarray, name: str = "EPIAS_ISTANBUL_HOURLY_SHARE") -> str:
+    """``table`` as the Python constant pasted into ``profiles/consumption.py``:
+    six decimals, three lines of eight hours per month."""
+    lines = [f"{name} = ("]
+    for month, row in zip(MONTHS, table):
+        lines.append(f"    (  # {month}")
+        lines += ["        " + " ".join(f"{v:.6f}," for v in row[start:start + 8]) for start in (0, 8, 16)]
+        lines.append("    ),")
+    return "\n".join(lines + [")"]) + "\n"
+
+
+# --- Community: per-home variation keeps the mean on the measured curve -----
+
+COMMUNITY_HOMES = 1000
+
+
+def community_check(homes: int = COMMUNITY_HOMES, seed: int = SEEDS[0]) -> pd.DataFrame:
+    """Per month: ``homes`` standard consumers built by ``MicrogridModel``
+    itself (so with its own per-home draws), noise off, their first day.
+    The mean of the homes against the EPİAŞ Istanbul curve the model starts
+    from (Kalibrasyon Planı, Aşama 3: correlation >= 0.98, midday 11-15
+    within 1 point), and the spread of the homes' daily energy (CV 0.3 ±
+    0.05) and of their shape (mean correlation of one home with the table)."""
+    rows = []
+    for month in range(12):
+        config_kwargs = dict(num_prosumers=0, num_consumers=homes, market_backend="logging",
+                             seed=seed, start_day_of_year=_MONTH_START[month])
+        with MicrogridModel(**config_kwargs) as model:
+            days = []
+            for agent in model.agents:
+                profile = agent.consumption_profile
+                profile.noise_sigma_kw = 0.0  # this run only; the model is not stepped
+                steps = np.array([profile.energy_at(t) for t in range(STEPS_PER_DAY)])
+                days.append(steps.reshape(24, -1).sum(axis=1))
+        days = np.array(days)
+        table = np.array(EPIAS_ISTANBUL_HOURLY_SHARE[month]) / sum(EPIAS_ISTANBUL_HOURLY_SHARE[month])
+        mean = days.mean(axis=0) / days.mean(axis=0).sum()
+        energy = days.sum(axis=1)
+        rows.append({
+            "month": MONTHS[month],
+            "correlation": float(np.corrcoef(mean, table)[0, 1]),
+            "midday_diff_pp": float(100 * (mean[11:16].sum() - table[11:16].sum())),
+            "mean_abs_diff_pp": float(100 * np.abs(mean - table).mean()),
+            "daily_kwh_mean": float(energy.mean()),
+            "daily_kwh_cv": float(energy.std(ddof=1) / energy.mean()),
+            "home_correlation_mean": float(np.mean([np.corrcoef(d, table)[0, 1] for d in days])),
+            "home_peak_to_mean": float(np.mean(days.max(axis=1) / days.mean(axis=1))),
+            "table_peak_to_mean": float(table.max() * 24),
+        })
+    return pd.DataFrame(rows)
+
+
+def _community_lines(community: pd.DataFrame, homes: int, seed: int) -> list[str]:
+    lines = [
+        "## Community: the mean of the homes against the measured curve",
+        "",
+        f"{homes} standard consumers built by `MicrogridModel` (seed {seed}, first day of each month,",
+        "noise off). The model starts from the EPİAŞ Istanbul curve; each home draws a level, a",
+        f"shift and has daily activities (`HomeSpreadConfig`: {HomeSpreadConfig()}).",
+        "Targets (Kalibrasyon Planı, Aşama 3): correlation of the mean >= 0.98, midday 11-15 within",
+        "1 point, daily energy CV 0.3 ± 0.05. Peak/mean: highest hour over the day's mean hour.",
+        "",
+        "| Month | Correlation | Midday diff (pp) | Mean abs. diff (pp) | kWh/day | CV | One home vs table | Peak/mean homes | Peak/mean table |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in community.itertuples():
+        lines.append(f"| {r.month} | {r.correlation:.3f} | {r.midday_diff_pp:+.2f} | {r.mean_abs_diff_pp:.3f} | "
+                     f"{r.daily_kwh_mean:.2f} | {r.daily_kwh_cv:.3f} | {r.home_correlation_mean:.2f} | "
+                     f"{r.home_peak_to_mean:.2f} | {r.table_peak_to_mean:.2f} |")
+    return lines + [""]
+
+
+# --- What if: the run with the PV and tariff the data point to --------------
+# Not a change to the model: the same MicrogridModel with settings it already
+# has. Before Kalibrasyon Planı, Aşama 3 it also fitted the standard home to
+# the EPİAŞ shape (``load_tr``); the model now uses that curve itself.
 
 WHATIF_SEASONS = {"summer": 172, "winter": 355}  # Phase 6 seasons (June 21, Dec 21)
 WHATIF_AGENTS = 10
-WHATIF_SCENARIOS = ("model", "pv_pvgis", "load_tr", "both", "tariff_2026", "tariff_2026_low_feed_in")
-# Model Doğrulama Planı, Aşama 3. Single-time residential tariff from 4 April
-# 2026 (EPDK decision 14461, as reported by retail-price sites; not read from
-# EPDK itself): 3.24 TL/kWh with taxes up to 8 kWh a day, which the standard
-# home stays under. What a home is paid for its surplus is not settled by
-# the sources: one names "the single-time active energy price", given as
-# 0.494065 TL/kWh for the low tier. The model keeps 1.20.
-TARIFF_2026_RETAIL = 3.24
-TARIFF_2026_LOW_FEED_IN = 0.494065
+WHATIF_SCENARIOS = ("model", "pv_pvgis", "low_feed_in")
+# The model's retail price is the 2026 one since Kalibrasyon Planı, Aşama 5
+# (TariffConfig). What a home is paid for its surplus is not settled by the
+# sources: one names "the single-time active energy price", given as
+# 0.494065 TL/kWh for the low tier. The model keeps 1.20; this runs the other.
+LOW_FEED_IN = 0.494065
 
 
-def fit_load_shape(target: np.ndarray) -> tuple[ConsumptionBehavior, dict]:
-    """The standard home reshaped toward ``target`` (24 hourly shares) with
-    the knobs a consumption type already has: the two peak factors and a
-    window that multiplies the load. Grid search on the mean absolute
-    difference; ``scale`` then keeps the standard home's daily energy, so
-    only the shape moves. Returns the behavior and its fit statistics."""
-    daily = synthetic_load_day().sum()
-    best, best_err = None, np.inf
-    factors = (0.0, 0.25, 0.5, 0.75, 1.0)
-    windows = [(0.0, 0.0, 1.0)] + [(float(a), float(b), f) for a in range(7, 13) for b in range(15, 24)
-                                   for f in (1.25, 1.5, 1.75, 2.0, 2.5)]
-    for m, e, (start, end, factor) in itertools.product(factors, factors, windows):
-        b = ConsumptionBehavior(morning_peak_factor=m, evening_peak_factor=e, window_start_hour=start,
-                                window_end_hour=end, window_factor=factor)
-        day = synthetic_load_day(b).to_numpy()
-        err = np.abs(day / day.sum() - target).mean()
-        if err < best_err:
-            best, best_err = b, err
-    shape = synthetic_load_day(best).to_numpy()
-    best = ConsumptionBehavior(**{**best.__dict__, "scale": float(daily / shape.sum())})
-    return best, _shape_stats(shape / shape.sum(), target)
-
-
-def _whatif_run(season: str, scenario: str, seed: int, backend: str, days: int,
-                pv_ratio: float, load: ConsumptionBehavior | None) -> dict:
+def _whatif_run(season: str, scenario: str, seed: int, backend: str, days: int, pv_ratio: float) -> dict:
     # Imported here: perf_scale loads pyzmq, which the profile comparison does not need.
     from experiments.perf_scale import make_config
 
     config = make_config(WHATIF_AGENTS, backend, days, seed, start_day_of_year=WHATIF_SEASONS[season])
-    if scenario in ("pv_pvgis", "both"):
+    if scenario == "pv_pvgis":
         config.pv_peak_kw = config.pv_peak_kw * pv_ratio
-    if scenario in ("load_tr", "both"):
-        config.behavior.consumption_types[STANDARD] = load
-        config.behavior.validate()
-    if scenario.startswith("tariff_2026"):
-        feed_in = TARIFF_2026_LOW_FEED_IN if scenario.endswith("low_feed_in") else config.tariff.feed_in_tl_per_kwh
-        config.tariff = TariffConfig(feed_in_tl_per_kwh=feed_in, retail_tl_per_kwh=TARIFF_2026_RETAIL)
+    if scenario == "low_feed_in":
+        config.tariff = TariffConfig(feed_in_tl_per_kwh=LOW_FEED_IN)
     with MicrogridModel(config=config) as model:
         model.run()
         return run_kpis(model)
 
 
-def whatif(monthly: pd.DataFrame, epias: pd.DataFrame | None, seeds=SEEDS, days: int = 3) -> tuple[pd.DataFrame, dict]:
+def whatif(monthly: pd.DataFrame, seeds=SEEDS, days: int = 3) -> tuple[pd.DataFrame, dict]:
     """Each season x scenario x seed: logging and cda, the dependence
     reduction and the saving. PV: the peak power scaled by PVGIS / synthetic
-    for the season's month. Load: the standard home fitted to the EPİAŞ
-    Turkey shape of that month (skipped without EPİAŞ)."""
+    for the season's month (about 1 since the PV table is PVGIS's)."""
     rows, settings = [], {}
     for season, day in WHATIF_SEASONS.items():
         month = month_of_day(day)
         pv_ratio = float(monthly["pvgis_kwh_per_kwp_day"].iloc[month] / monthly["synthetic_kwh_per_kwp_day"].iloc[month])
-        load = fit = None
-        if epias is not None and ((epias["month"] == month + 1) & (epias["region"] == "turkey")).any():
-            target = epias[(epias["month"] == month + 1) & (epias["region"] == "turkey")].iloc[0][[str(h) for h in range(24)]]
-            load, fit = fit_load_shape(target.to_numpy(dtype=float))
-        settings[season] = {"pv_ratio": pv_ratio, "load": load, "fit": fit, "month": MONTHS[month]}
+        settings[season] = {"pv_ratio": pv_ratio, "month": MONTHS[month]}
         for scenario in WHATIF_SCENARIOS:
-            if load is None and scenario in ("load_tr", "both"):
-                continue
             for seed in seeds:
-                base = _whatif_run(season, scenario, seed, "logging", days, pv_ratio, load)
-                p2p = _whatif_run(season, scenario, seed, "cda", days, pv_ratio, load)
+                base = _whatif_run(season, scenario, seed, "logging", days, pv_ratio)
+                p2p = _whatif_run(season, scenario, seed, "cda", days, pv_ratio)
                 rows.append({
                     "season": season, "scenario": scenario, "seed": seed,
                     "dependence_logging": base["grid_dependence"], "dependence_cda": p2p["grid_dependence"],
@@ -508,32 +561,26 @@ def plot_load(shapes: pd.DataFrame, path: Path) -> None:
 _MONTH_DAYS = np.array([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31])
 
 
-def plot_epias(epias: pd.DataFrame, settings: dict, path: Path) -> None:
+def plot_epias(epias: pd.DataFrame, path: Path) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     hours = [str(h) for h in range(24)]
-    synthetic = synthetic_load_day()
-    synthetic = synthetic / synthetic.sum() * 100
-    panels = [(season, s) for season, s in settings.items() if s.get("load") is not None] or [
-        (f"month {m}", {"month": MONTHS[m - 1], "load": None}) for m in sorted(epias["month"].unique())[:2]]
-    fig, axes = plt.subplots(1, len(panels), figsize=(5.5 * len(panels), 4.2), sharey=True,
+    months = [m for m in (month_of_day(d) + 1 for d in WHATIF_SEASONS.values()) if m in set(epias["month"])]
+    months = months or sorted(epias["month"].unique())[:2]
+    fig, axes = plt.subplots(1, len(months), figsize=(5.5 * len(months), 4.2), sharey=True,
                              layout="constrained", squeeze=False)
-    for ax, (season, setting) in zip(axes[0], panels):
-        month = MONTHS.index(setting["month"]) + 1
+    for ax, month in zip(axes[0], months):
         for region, color in (("turkey", "#2a78d6"), ("istanbul", "#8aa0b8")):
             row = epias[(epias["month"] == month) & (epias["region"] == region)]
             if not row.empty:
                 ax.plot(range(24), row.iloc[0][hours].astype(float) * 100, color=color, linewidth=2,
                         label=f"EPİAŞ {'Türkiye' if region == 'turkey' else 'İstanbul'}")
-        ax.plot(range(24), synthetic, color="#c4524a", linewidth=2.5, label="Synthetic (model)")
-        if setting.get("load") is not None:
-            fitted = synthetic_load_day(setting["load"])
-            ax.plot(range(24), fitted / fitted.sum() * 100, color="#c4524a", linestyle="--", linewidth=1.5,
-                    label="Model fitted to EPİAŞ (what-if)")
-        ax.set_title(f"Residential load, {setting['month']} 2021")
+        ax.plot(range(24), synthetic_shares([month]) * 100, color="#c4524a", linewidth=2.5,
+                linestyle="--", label="Synthetic standard day (model)")
+        ax.set_title(f"Residential load, {MONTHS[month - 1]} 2021")
         ax.set_xlabel("Hour of day")
         ax.spines[["top", "right"]].set_visible(False)
     axes[0][0].set_ylabel("Share of the day's energy (%)")
@@ -543,8 +590,7 @@ def plot_epias(epias: pd.DataFrame, settings: dict, path: Path) -> None:
 
 
 def _epias_lines(epias: pd.DataFrame) -> list[str]:
-    synthetic = synthetic_load_day()
-    reference = (synthetic / synthetic.sum()).to_numpy()
+    reference = synthetic_shares([month_of_day(WHATIF_SEASONS["summer"]) + 1])
     lines = [
         "## Load: Turkey (EPİAŞ profile coefficients, 2021)",
         "",
@@ -553,7 +599,10 @@ def _epias_lines(epias: pd.DataFrame) -> list[str]:
         "of many homes, so smoother than a single home). Turkey = mean of all companies; Istanbul =",
         "Boğaziçi and Anadolu Yakası.",
         "",
-        f"Synthetic standard day: midday (11-15) {100 * reference[11:16].sum():.1f}%, night (0-6) "
+        "Each month is compared with the synthetic standard day of that month (the model's curve",
+        "is the Istanbul one since Kalibrasyon Planı, Aşama 3).",
+        "",
+        f"Synthetic standard day, {MONTHS[month_of_day(WHATIF_SEASONS['summer'])]}: midday (11-15) {100 * reference[11:16].sum():.1f}%, night (0-6) "
         f"{100 * reference[0:6].sum():.1f}%, evening peak {int(np.argmax(reference[15:24]) + 15)}:00.",
         "",
         "| Month | Region | Correlation | Mean abs. diff (pp) | Midday 11-15 | Night 0-6 | Evening peak |",
@@ -567,30 +616,20 @@ def _epias_lines(epias: pd.DataFrame) -> list[str]:
 
 def _whatif_lines(runs: pd.DataFrame, settings: dict, seeds, days: int) -> list[str]:
     lines = [
-        "## What if: the model with the PV and load the data point to",
+        "## What if: the model with the PV and tariff the data point to",
         "",
         f"{WHATIF_AGENTS} agents, {days} days from day {WHATIF_SEASONS['summer']} (summer) and "
         f"{WHATIF_SEASONS['winter']} (winter), seeds {list(seeds)}, `logging` vs `cda`. Not a model change:",
-        "`pv_pvgis` scales the PV peak power by PVGIS 30° (mean of years) / synthetic for that month;",
-        "`load_tr` gives the standard home the peak factors and window that best fit the EPİAŞ Turkey",
-        "shape of that month, at the same daily energy. `model` is the Phase 6 setting.",
-        f"`tariff_2026`: retail {TARIFF_2026_RETAIL} TL/kWh (single-time residential from 4 April 2026,",
-        f"low tier, taxes included), feed-in kept at 1.20; `tariff_2026_low_feed_in`: feed-in {TARIFF_2026_LOW_FEED_IN}",
-        "(the low-tier active energy price, one source's reading of the residential purchase price).",
-        "Both keep the Phase 6 PV and load. Residential netting in Turkey is monthly, which the model",
-        "does not represent (it settles every 15 minutes); see the plan, Aşama 3.",
+        "`pv_pvgis` scales the PV peak power by PVGIS 30° (mean of years) / synthetic for that month.",
+        "`model` is the Phase 6 setting.",
+        f"`low_feed_in`: feed-in {LOW_FEED_IN} TL/kWh instead of {TariffConfig().feed_in_tl_per_kwh}",
+        "(the low-tier active energy price, one source's reading of the residential purchase price),",
+        f"retail {TariffConfig().retail_tl_per_kwh} as in the model. Residential netting in Turkey is monthly,",
+        "which the model does not represent (it settles every 15 minutes).",
         "",
     ]
     for season, setting in settings.items():
-        text = f"- {season} ({setting['month']}): PV ratio {setting['pv_ratio']:.3f}"
-        if setting["load"] is not None:
-            b, fit = setting["load"], setting["fit"]
-            window = (f", window {b.window_start_hour:.0f}-{b.window_end_hour:.0f} x{b.window_factor:g}"
-                      if b.window_start_hour != b.window_end_hour else ", no window")
-            text += (f"; load fit: morning x{b.morning_peak_factor:g}, evening x{b.evening_peak_factor:g}{window},"
-                     f" scale {b.scale:.3f}; fit to EPİAŞ: correlation {fit['correlation']:.2f}, "
-                     f"mean abs. diff {fit['mean_abs_diff_pp']:.2f} pp")
-        lines.append(text)
+        lines.append(f"- {season} ({setting['month']}): PV ratio {setting['pv_ratio']:.3f}")
     lines += [
         "",
         "| Season | Scenario | Dependence logging | Dependence cda | Reduction | Saving (TL) | Local kWh | Match rate |",
@@ -607,7 +646,6 @@ def _whatif_lines(runs: pd.DataFrame, settings: dict, seeds, days: int) -> list[
 
 def write_summary(monthly: pd.DataFrame, years: pd.DataFrame, shapes: pd.DataFrame, homes: pd.DataFrame,
                   counts: dict, seeds, path: Path, extra: list[str] | None = None) -> None:
-    synthetic = synthetic_load_day()
     flat = "pvgis_horizontal_kwh_per_kwp_day" in monthly
     annual_syn = float((monthly["synthetic_kwh_per_kwp_day"] * _MONTH_DAYS).sum())
     annual_years = (years * _MONTH_DAYS).sum(axis=1)
@@ -621,7 +659,7 @@ def write_summary(monthly: pd.DataFrame, years: pd.DataFrame, shapes: pd.DataFra
         f"PVGIS: 5.3, SARAH3, Istanbul 41.01/28.98, {years.index.min()}-{years.index.max()} "
         f"({len(years)} years), 1 kWp, 14% loss, 30° south" + (", and horizontal" if flat else "")
         + ", local time UTC+3.",
-        "Synthetic load: standard `ConsumptionProfile`, scale 1, noise off.",
+        "Synthetic load: standard `ConsumptionProfile` of each month, no per-home variation, noise off.",
         "OPSD: Household Data 2020-04-15, Konstanz (DE), local time, complete days only.",
         "",
         "## PV",
@@ -654,7 +692,7 @@ def write_summary(monthly: pd.DataFrame, years: pd.DataFrame, shapes: pd.DataFra
         "",
         "## Load",
         "",
-        f"Synthetic standard home: {synthetic.sum():.2f} kWh/day.",
+        f"Synthetic standard home: {synthetic_load_day().sum():.2f} kWh/day.",
         "",
         "| Home | Days kept / dropped | kWh/day | Summer | Winter | PV exported |",
         "|---|---|---|---|---|---|",
@@ -667,10 +705,10 @@ def write_summary(monthly: pd.DataFrame, years: pd.DataFrame, shapes: pd.DataFra
     lines += [
         "",
         f"Spread between homes (coefficient of variation of kWh/day): OPSD {home_spread(homes):.2f} "
-        f"({len(homes[~homes['home'].str.contains('_no_')])} homes), synthetic {SYNTHETIC_HOME_CV:.2f} "
-        "(uniform 0.7-1.3 scale, before behavior types).",
+        f"({len(homes[~homes['home'].str.contains('_no_')])} homes), synthetic {HomeSpreadConfig().level_cv:.2f} "
+        "(the per-home level draw, before behavior types).",
         "",
-        "Shape against the synthetic day (hourly shares of a day):",
+        "Shape against the synthetic day of the same months (hourly shares of a day):",
         "",
         "| Home | Season | Correlation | Mean abs. diff (pp) | Morning peak | Evening peak | Night share 0-6 |",
         "|---|---|---|---|---|---|---|",
@@ -699,6 +737,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--epias-dir", type=Path, default=EPIAS_DIR,
                         help="folder of EPİAŞ monthly profile workbooks; skipped if it has none")
     parser.add_argument("--skip-whatif", action="store_true")
+    parser.add_argument("--community-homes", type=int, default=COMMUNITY_HOMES)
     parser.add_argument("--whatif-days", type=int, default=3)
     parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     parser.add_argument("--out", type=Path, default=RESULTS_DIR)
@@ -715,7 +754,8 @@ def main(argv: list[str] | None = None) -> int:
     shapes, homes = load_comparison(load)
     epias_files = sorted(args.epias_dir.glob(EPIAS_GLOB)) if args.epias_dir.is_dir() else []
     epias = epias_comparison(epias_files) if epias_files else None
-    runs, settings = (None, {}) if args.skip_whatif else whatif(monthly, epias, tuple(args.seeds), args.whatif_days)
+    community = community_check(args.community_homes, args.seeds[0])
+    runs, settings = (None, {}) if args.skip_whatif else whatif(monthly, tuple(args.seeds), args.whatif_days)
 
     args.out.mkdir(parents=True, exist_ok=True)
     monthly.to_csv(args.out / "pv_monthly.csv", index=False)
@@ -727,8 +767,12 @@ def main(argv: list[str] | None = None) -> int:
     extra = []
     if epias is not None:
         epias.to_csv(args.out / "epias_shape.csv", index=False)
-        plot_epias(epias, settings, args.out / "epias.png")
+        plot_epias(epias, args.out / "epias.png")
         extra += _epias_lines(epias)
+        if sorted(epias.loc[epias["region"] == "istanbul", "month"]) == list(range(1, 13)):
+            (args.out / "load_table.py.txt").write_text(load_table_source(load_table(epias)), encoding="utf-8")
+    community.to_csv(args.out / "community.csv", index=False)
+    extra += _community_lines(community, args.community_homes, args.seeds[0])
     if runs is not None:
         runs.to_csv(args.out / "whatif_runs.csv", index=False)
         extra += _whatif_lines(runs, settings, args.seeds, args.whatif_days)

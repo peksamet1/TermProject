@@ -133,63 +133,69 @@ def test_keyword_overrides_win_over_config():
 
 # --- Behavior diversity ----------------------------------------------------
 
-# Recorded on main df443f8, before BehaviorConfig existed: seed 42, summer
-# (day 172), 6 prosumers + 4 consumers, one day. With both shares at 0 the
-# run must still produce exactly these values.
+# Seed 42, summer (day 172), 6 prosumers + 4 consumers, one day. With both
+# shares at 0 the run must produce exactly these values. First recorded on
+# main df443f8, before BehaviorConfig existed; re-recorded on purpose for each
+# calibration stage (Kalibrasyon Planı). Aşama 2, PV table: generation fell by
+# 5.10 / 6.4 * 0.9 / 0.877 = 0.8175 exactly, consumption did not move, so the
+# random stream is the same. Aşama 3, EPİAŞ load curve with per-home level,
+# shift and activities: every number moves (the level draw is lognormal now).
+# Aşama 5, retail 3.24: only the money moved (cost and CashTL); every energy
+# value and the trade count stayed the same.
 GOLDEN_KPIS = {
     "cda": {
-        "generation_kwh": 187.8194717666242, "consumption_kwh": 70.75239465742645,
-        "grid_import_kwh": 17.961055770431358, "grid_export_kwh": 118.13685848407921,
-        "local_traded_kwh": 13.262820374401635, "trades": 260,
-        "buy_volume_kwh": 31.223876144832996, "sell_volume_kwh": 131.39967885848085,
-        "grid_dependence": 0.25385792039119476, "trade_success_rate": 0.16311069296365305,
-        "demand_fill_rate": 0.42476534024416435, "community_cost_tl": -78.45490205760477,
-        "violations": 0, "fallback_import_kwh": 0.0, "fallback_export_kwh": 0.0,
-        "fade_loss_kwh": 0.0,
+        "generation_kwh": 153.53567668859557, "consumption_kwh": 65.86366432496314,
+        "grid_import_kwh": 15.445109769770262, "grid_export_kwh": 82.73025896013876,
+        "local_traded_kwh": 17.212127409305456, "trades": 271,
+        "buy_volume_kwh": 32.65723717907572, "sell_volume_kwh": 99.94238636944421,
+        "grid_dependence": 0.23450122200255985, "trade_success_rate": 0.25961050188060775,
+        "demand_fill_rate": 0.5270539977072427, "community_cost_tl": -47.97192270446826,
+        "violations": 0, "fallback_import_kwh": 0.0,
+        "fallback_export_kwh": 0.0, "fade_loss_kwh": 0.0,
     },
     "logging": {
-        "generation_kwh": 187.8194717666242, "consumption_kwh": 70.75239465742645,
-        "grid_import_kwh": 31.223876144832996, "grid_export_kwh": 131.39967885848085,
+        "generation_kwh": 153.53567668859557, "consumption_kwh": 65.86366432496314,
+        "grid_import_kwh": 32.65723717907572, "grid_export_kwh": 99.9423863694442,
         "local_traded_kwh": 0.0, "trades": 0,
-        "buy_volume_kwh": 31.223876144832996, "sell_volume_kwh": 131.39967885848085,
-        "grid_dependence": 0.4413119343311953, "trade_success_rate": 0.0,
-        "demand_fill_rate": 0.0, "community_cost_tl": -47.95041519648106,
-        "violations": 0, "fallback_import_kwh": 0.0, "fallback_export_kwh": 0.0,
-        "fade_loss_kwh": 0.0,
+        "buy_volume_kwh": 32.65723717907572, "sell_volume_kwh": 99.94238636944421,
+        "grid_dependence": 0.49583085778448294, "trade_success_rate": 0.0,
+        "demand_fill_rate": 0.0, "community_cost_tl": -12.859182789485107,
+        "violations": 0, "fallback_import_kwh": 0.0,
+        "fallback_export_kwh": 0.0, "fade_loss_kwh": 0.0,
     },
 }  # fmt: skip
 # Per agent and column: (sum over the day, step 48 at 12:00, step 80 at 20:00).
 # Backend independent except CashTL.
 GOLDEN_AGENTS = {
     "Prosumer-1": {
-        "Generation": (34.05604364514279, 0.9605775994865694, 0.08748225540079914),
-        "Consumption": (6.1483646958836715, 0.025399206282214898, 0.1483863102302556),
-        "Residual": (24.735978673811367, 0.7967840329144599, -0.0014482987282094656),
-        "SoC": (69.30263302913602, 0.8373405912810968, 0.9235198732866564),
+        "Generation": (27.839593292491166, 0.7852377091781659, 0.0715136037540122),
+        "Consumption": (4.705174052398316, 0.12683031806134773, 0.03658351342128963),
+        "Residual": (19.14239979301004, 0.5284014779450622, 0.033744425610085414),
+        "SoC": (68.16958212157044, 0.7944969574191408, 0.921260141229248),
     },
     "Prosumer-3": {
-        "Generation": (26.103358238766695, 0.7650313171072448, 0.06604785419043324),
-        "Consumption": (8.400147856931419, 0.038069239782496656, 0.2043867049082985),
-        "Residual": (15.303893275896176, 0.5431173518082063, -0.00983472695176768),
-        "SoC": (64.91110625128454, 0.7524811770463579, 0.876026753829468),
+        "Generation": (21.33855842174753, 0.6253856421552406, 0.05399175011821045),
+        "Consumption": (4.488437553507591, 0.035055452575293286, 0.03608614417288819),
+        "Residual": (13.958351959602814, 0.4414609998555975, 0.01674998736903992),
+        "SoC": (66.12995500705065, 0.7497707395712817, 0.8952510735284244),
     },
     "Consumer-7": {
         "Generation": (0.0, 0.0, 0.0),
-        "Consumption": (7.075865599970061, 0.03647833613486134, 0.16155669088504343),
-        "Residual": (-7.075865599970061, -0.03647833613486134, -0.16155669088504343),
+        "Consumption": (6.692974604535446, 0.05773856345258041, 0.043571158959289966),
+        "Residual": (-6.692974604535446, -0.05773856345258041, -0.043571158959289966),
         "SoC": (math.nan, math.nan, math.nan),
     },
 }
 GOLDEN_CASH = {
     "cda": {
-        "Prosumer-1": (1306.1825458039211, 10.965471942515485, 31.786737889307716),
-        "Prosumer-3": (669.4850296228366, 4.266676467467036, 18.169174435475345),
-        "Consumer-7": (-759.3222681710852, -7.756696538089972, -13.522392300142549),
+        "Prosumer-1": (949.8882194265088, 7.344546983123484, 25.075609238734682),
+        "Prosumer-3": (697.4560300271394, 5.518103604968817, 17.532615021262043),
+        "Consumer-7": (-860.6210121251256, -9.64742948573935, -14.06384852753472),
     },
     "logging": {
-        "Prosumer-1": (1162.978369514538, 8.984035035942275, 28.941494972875454),
-        "Prosumer-3": (627.8217050403712, 3.6773199639752194, 17.298898118638053),
-        "Consumer-7": (-970.9541921545982, -9.874558435061074, -18.577730829959226),
+        "Prosumer-1": (789.6578779164425, 5.531531501182215, 21.508343363143414),
+        "Prosumer-3": (633.7727407034565, 4.568848078808311, 16.32127323551192),
+        "Consumer-7": (-1074.7461409704968, -11.74520260896728, -18.94727885889936),
     },
 }
 GOLDEN_STEPS = (48, 80)
@@ -354,8 +360,6 @@ def test_behavior_off_assigns_without_warnings():
 
 @pytest.mark.parametrize("name", [t for t in CONSUMPTION_TYPES if t != STANDARD])
 def test_consumption_type_sets_the_profile_parameters(name):
-    from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW
-
     config = SimulationConfig(
         behavior=BehaviorConfig(consumption_share=1.0, consumption_weights={name: 1.0})
     )
@@ -364,9 +368,12 @@ def test_consumption_type_sets_the_profile_parameters(name):
     for agent in model.agents:
         profile = agent.consumption_profile
         assert agent.consumption_type == name
-        assert 0.7 * behavior.scale <= profile.scale <= 1.3 * behavior.scale
-        assert profile.morning_peak_kw == MORNING_PEAK_KW * behavior.morning_peak_factor
-        assert profile.evening_peak_kw == EVENING_PEAK_KW * behavior.evening_peak_factor
+        assert profile.scale > 0
+        own_shift = profile.shift_hours - behavior.shift_hours
+        assert abs(own_shift) <= config.home_spread.shift_hours
+        assert own_shift / config.step_hours == round(own_shift / config.step_hours)
+        assert profile.event_share == config.home_spread.event_share
+        assert profile.events_per_day == config.home_spread.events_per_day
         assert profile.window_start_hour == behavior.window_start_hour
         assert profile.window_end_hour == behavior.window_end_hour
         assert profile.window_factor == behavior.window_factor
@@ -375,9 +382,10 @@ def test_consumption_type_sets_the_profile_parameters(name):
         assert profile.extra_peak_sigma_hours == behavior.extra_peak_sigma_hours
 
 
-def test_consumption_types_keep_the_per_home_scale_draw():
-    """A typed home draws the same 0.7-1.3 scale as in a run without types;
-    only the type factor multiplies it (low_usage: x0.6)."""
+def test_consumption_types_keep_the_per_home_draws():
+    """A typed home draws the same level, shift and activities as in a run
+    without types; only the type's factor multiplies the level (low_usage:
+    x0.65) and its shift adds to the home's (night_shift: +9 h)."""
     off = MicrogridModel(config=_golden_config("cda"))
     on = MicrogridModel(
         config=_golden_config(
@@ -387,7 +395,44 @@ def test_consumption_types_keep_the_per_home_scale_draw():
     for a, b in zip(
         sorted(off.agents, key=lambda x: x.unique_id), sorted(on.agents, key=lambda x: x.unique_id)
     ):
-        assert b.consumption_profile.scale == a.consumption_profile.scale * 0.6
+        assert b.consumption_profile.scale == a.consumption_profile.scale * 0.65
+        assert b.consumption_profile.shift_hours == a.consumption_profile.shift_hours
+        assert b.consumption_profile.event_entropy == a.consumption_profile.event_entropy
+    night = MicrogridModel(
+        config=_golden_config(
+            "cda", consumption_share=1.0, consumption_weights={"night_shift": 1.0}
+        )
+    )
+    for a, b in zip(
+        sorted(off.agents, key=lambda x: x.unique_id), sorted(night.agents, key=lambda x: x.unique_id)
+    ):
+        assert b.consumption_profile.shift_hours == a.consumption_profile.shift_hours + 9.0
+
+
+def test_home_spread_draws_move_no_other_number():
+    """Shift and activities come from a stream of their own and the level is
+    one draw per home whatever its spread: changing them leaves the PV and
+    the trading types where they were."""
+    from microgrid.config import HomeSpreadConfig
+
+    def build(spread):
+        config = _golden_config("cda", trading_share=0.5)
+        config.home_spread = spread
+        return MicrogridModel(config=config)
+
+    base = build(HomeSpreadConfig())
+    other = build(HomeSpreadConfig(level_cv=0.0, shift_hours=3.0, event_share=0.0))
+    for a, b in zip(
+        sorted(base.agents, key=lambda x: x.unique_id), sorted(other.agents, key=lambda x: x.unique_id)
+    ):
+        assert a.trading_type == b.trading_type
+        if isinstance(a, ProsumerAgent):
+            assert a.solar_profile.peak_kw == b.solar_profile.peak_kw
+        assert b.consumption_profile.scale == 1.0
+    with pytest.raises(ValueError):
+        HomeSpreadConfig(event_share=0.3, events_per_day=0)
+    with pytest.raises(ValueError):
+        HomeSpreadConfig(shift_hours=12.0)
 
 
 

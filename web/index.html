@@ -283,7 +283,7 @@ details.more summary:hover { color: var(--ink); }
       <div class="group">
         <label class="f">Mevsim<select id="m-season"><option value="172">Yaz · 21 Haziran</option><option value="80">İlkbahar · 21 Mart</option><option value="264">Sonbahar · 21 Eylül</option><option value="355">Kış · 21 Aralık</option><option value="custom" hidden>Özel gün</option></select></label>
         <label class="f">Gün sayısı <output id="o-days"></output><input type="range" id="m-days" min="1" max="7" step="1"></label>
-        <label class="f">Perakende · ₺/kWh <output id="o-retail"></output><input type="range" id="m-retail" min="1.5" max="8" step="0.1"></label>
+        <label class="f">Perakende · ₺/kWh <output id="o-retail"></output><input type="range" id="m-retail" min="1.5" max="8" step="0.01"></label>
         <label class="f">Geri alım · ₺/kWh <output id="o-feed"></output><input type="range" id="m-feed" min="0" max="3" step="0.05"></label>
         <label class="f">Seed<input type="number" id="m-seed"></label>
       </div>
@@ -443,7 +443,7 @@ details.more summary:hover { color: var(--ink); }
             <label class="f">PV tepe gücü (kW)<input id="g-pv" type="number" min="0.5" max="20" step="0.5" value="5"></label>
             <label class="f">Batarya (kWh)<input id="g-bt" type="number" min="0" max="40" step="1" value="10"></label>
           </div>
-          <p class="note" style="margin-top:6px">PV gücü tepe × U(0.8, 1.2), tüketim ölçeği U(0.7, 1.3).</p>
+          <p class="note" style="margin-top:6px">PV gücü tepe × U(0.8, 1.2). Tüketim: EPİAŞ İstanbul eğrisi × 6,89 kWh/gün; ölçek lognormal (ortalama 1, CV 0,3), ev başına ±1 saat kayma ve günde 4 bir saatlik etkinlik (enerjinin %30'u).</p>
           <div class="row" style="margin-top:8px"><button class="btn" type="button" id="gen">Evleri yeniden oluştur</button></div>
         </details>
       </div>
@@ -455,7 +455,7 @@ details.more summary:hover { color: var(--ink); }
           <label class="f">Başlangıç günü (1–365)<input id="c-start" type="number" min="1" max="365" value="172"></label>
           <label class="f">Seed<input id="c-seed" type="number" value="42"></label>
           <label class="f">Geri alım (₺/kWh)<input id="c-feed" type="number" step="0.05" min="0" value="1.20"></label>
-          <label class="f">Perakende (₺/kWh)<input id="c-retail" type="number" step="0.05" min="0" value="3.50"></label>
+          <label class="f">Perakende (₺/kWh)<input id="c-retail" type="number" step="0.01" min="0" value="3.24"></label>
           <label class="f">Satış marjı · standart evler (0–1)<input id="c-sm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
           <label class="f">Alış marjı · standart evler (0–1)<input id="c-bm" type="number" step="0.05" min="0" max="1" value="0.25"></label>
         </div>
@@ -533,7 +533,10 @@ function makeRng(seed) {
 function hashStr(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 /* ================= Energy profiles (port of microgrid/profiles) ================= */
-const KWH_PER_KWP = [1.8, 2.4, 3.4, 4.6, 5.7, 6.4, 6.6, 5.9, 4.6, 3.2, 2.1, 1.4];
+/* Copies of solar.py: ISTANBUL_KWH_PER_KWP_DAY (PVGIS 2005-2023, 30 deg) and
+   mean_cloud_factor(0.15), the mean of the clipped cloud factor. */
+const KWH_PER_KWP = [2.00, 2.54, 3.39, 4.39, 4.80, 5.10, 5.41, 5.17, 4.31, 3.16, 2.42, 1.90];
+const MEAN_CLOUD = 0.8773320983945045;
 const DIM = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
 function dayLength(doy) { const dec = (23.44 * Math.PI / 180) * Math.sin(2 * Math.PI * (284 + doy) / 365); const c = clamp(-Math.tan(41 * Math.PI / 180) * Math.tan(dec), -1, 1); return 2 * (Math.acos(c) * 180 / Math.PI) / 15; }
@@ -544,7 +547,7 @@ function solarSeries(kwp, cfg, rng, T) {
   for (let t = 0; t < T; t++) {
     const doy = ((cfg.startDay - 1 + Math.floor(t / spd)) % 365) + 1;
     const L = dayLength(doy), sr = 13 - L / 2, ss = 13 + L / 2;
-    const peak = KWH_PER_KWP[monthOf(doy)] * kwp / (L * 2 / Math.PI) / 0.9;
+    const peak = KWH_PER_KWP[monthOf(doy)] * kwp / (L * 2 / Math.PI) / MEAN_CLOUD;
     const hour = (t % spd) * h;
     if (!(sr < hour && hour < ss)) continue;
     const cloud = clamp(rng.normal(0.9, 0.15), 0.2, 1);
@@ -553,25 +556,67 @@ function solarSeries(kwp, cfg, rng, T) {
   return out;
 }
 const gauss = (x, m, s) => Math.exp(-((x - m) ** 2) / (2 * s * s));
-const MORNING_PEAK_KW = 0.3, EVENING_PEAK_KW = 0.52;
+/* Copy of consumption.py's EPIAS_ISTANBUL_HOURLY_SHARE: share of a day's
+   energy in each local hour, one row per month (EPİAŞ residential profile
+   coefficients 2021, Istanbul). DAILY_KWH and DEFAULT_MONTH as in Python. */
+const EPIAS_ISTANBUL_HOURLY_SHARE = [
+  [0.035970, 0.033143, 0.031541, 0.030809, 0.030850, 0.032525, 0.035732, 0.037629, 0.040199, 0.042715, 0.044773, 0.046119, 0.046254, 0.045545, 0.044822, 0.044775, 0.045856, 0.049441, 0.051002, 0.050524, 0.048984, 0.046822, 0.044019, 0.039950],
+  [0.035880, 0.033126, 0.031764, 0.031162, 0.031345, 0.033535, 0.036654, 0.038524, 0.041251, 0.043432, 0.044932, 0.045813, 0.045327, 0.044255, 0.043699, 0.043686, 0.044474, 0.047315, 0.051248, 0.051293, 0.049710, 0.047267, 0.044272, 0.040039],
+  [0.036920, 0.033978, 0.031984, 0.031261, 0.031462, 0.033008, 0.034321, 0.036737, 0.040010, 0.042509, 0.044612, 0.045816, 0.045953, 0.045559, 0.044931, 0.044781, 0.045091, 0.046321, 0.049953, 0.051238, 0.049911, 0.047637, 0.044898, 0.041112],
+  [0.042113, 0.038139, 0.035440, 0.034122, 0.033297, 0.032793, 0.031466, 0.033669, 0.036862, 0.039440, 0.041611, 0.043216, 0.044404, 0.044327, 0.043697, 0.043329, 0.043675, 0.044091, 0.045491, 0.049166, 0.053503, 0.051890, 0.048761, 0.045498],
+  [0.043012, 0.039269, 0.037574, 0.036633, 0.034432, 0.031122, 0.029152, 0.030795, 0.034220, 0.037593, 0.040629, 0.042820, 0.043859, 0.044348, 0.044237, 0.043881, 0.044163, 0.044537, 0.045833, 0.049788, 0.051903, 0.052881, 0.050235, 0.047085],
+  [0.041959, 0.037640, 0.034563, 0.032704, 0.031906, 0.030308, 0.029908, 0.032274, 0.036039, 0.039718, 0.042986, 0.045395, 0.046541, 0.046991, 0.047194, 0.046899, 0.046765, 0.046492, 0.046526, 0.046287, 0.047410, 0.049738, 0.048008, 0.045748],
+  [0.041865, 0.037779, 0.035009, 0.033322, 0.032657, 0.031739, 0.030813, 0.032943, 0.036323, 0.040072, 0.043211, 0.045434, 0.046649, 0.047374, 0.047375, 0.047106, 0.046929, 0.046333, 0.045781, 0.045254, 0.046042, 0.048366, 0.046752, 0.044871],
+  [0.040673, 0.036729, 0.034253, 0.032736, 0.032036, 0.031826, 0.030688, 0.032314, 0.035903, 0.040055, 0.043196, 0.045600, 0.047032, 0.047896, 0.047923, 0.047729, 0.047526, 0.046859, 0.046035, 0.045754, 0.048365, 0.048416, 0.046389, 0.044066],
+  [0.040102, 0.035939, 0.033526, 0.032016, 0.031387, 0.031367, 0.031194, 0.032140, 0.035879, 0.040228, 0.043475, 0.045735, 0.046867, 0.047595, 0.047697, 0.047389, 0.047149, 0.046391, 0.046212, 0.049102, 0.050224, 0.048502, 0.046209, 0.043678],
+  [0.039158, 0.034989, 0.032708, 0.031271, 0.030772, 0.030986, 0.031830, 0.032998, 0.036134, 0.040196, 0.043417, 0.045487, 0.046459, 0.047009, 0.046711, 0.046365, 0.046277, 0.047330, 0.049577, 0.051827, 0.050690, 0.048663, 0.046075, 0.043068],
+  [0.035605, 0.032829, 0.031399, 0.031003, 0.031089, 0.033132, 0.035654, 0.037473, 0.040291, 0.042563, 0.044363, 0.044881, 0.044281, 0.043452, 0.042999, 0.043497, 0.045645, 0.051129, 0.052449, 0.052226, 0.050612, 0.048018, 0.044974, 0.040435],
+  [0.035469, 0.032720, 0.031228, 0.030764, 0.030897, 0.033023, 0.036650, 0.038463, 0.040586, 0.042713, 0.044270, 0.045031, 0.044696, 0.043935, 0.043544, 0.044088, 0.046540, 0.050757, 0.051523, 0.051134, 0.049767, 0.047462, 0.044528, 0.040211]
+];
+const DAILY_KWH = 6.89, DEFAULT_MONTH = 6;
+/* HomeSpreadConfig defaults: per-home level (lognormal, mean 1), shift and
+   daily one-hour activities. */
+const HOME_SPREAD = { levelCv: 0.3, shiftHours: 1, eventShare: 0.3, eventsPerDay: 4 };
+const MONTH_SHARE = EPIAS_ISTANBUL_HOURLY_SHARE.map((row) => { const sum = row.reduce((a, b) => a + b, 0); return row.map((v) => v / sum); });
 /* in_window of config.py: [start, end), start > end wraps past midnight,
    start == end is no window. */
 function inWindow(hour, start, end) {
   if (start === end) return false;
   return start < end ? start <= hour && hour < end : hour >= start || hour < end;
 }
-/* Port of ConsumptionProfile.energy_at, wired as model._make_consumption_profile:
-   the home's own scale times the type's scale, peak factors on the morning and
-   evening peaks, a window that multiplies the household load, and an extra
-   peak (not scaled with the home) whose distance wraps around midnight.
-   Exactly one noise draw per step whatever the type, as in Python. b is a
-   CONSUMPTION_TYPES entry (standard when omitted); noiseKw 0 draws nothing. */
-function loadSeries(scale, cfg, rng, T, b = CONSUMPTION_TYPES[STANDARD], noiseKw = 0.02) {
-  const spd = cfg.stepsPerDay, h = 24 / spd, out = new Float64Array(T);
-  const k = scale * b.scale, morning = MORNING_PEAK_KW * b.morning_peak_factor, evening = EVENING_PEAK_KW * b.evening_peak_factor;
+/* Port of ConsumptionProfile.energy_at, wired as model._make_consumption_profile
+   (profile_for): the month's EPİAŞ curve times DAILY_KWH, moved by the home's
+   shift plus the type's, (1 - eventShare) of it on the curve and the rest in
+   eventsPerDay one-hour activities whose hours are drawn with the curve's
+   probability; then the home's scale times the type's, a window that
+   multiplies the load, and an extra peak (not scaled with the home) whose
+   distance wraps around midnight. Exactly one noise draw per step whatever
+   the type, as in Python; activities come from home.eventRng, never from rng.
+   b is a CONSUMPTION_TYPES entry (standard when omitted); noiseKw 0 draws
+   nothing; startDay null uses DEFAULT_MONTH. */
+function loadSeries(scale, cfg, rng, T, b = CONSUMPTION_TYPES[STANDARD], noiseKw = 0.02, home = {}) {
+  const spd = cfg.stepsPerDay, h = 24 / spd, perHour = spd / 24, out = new Float64Array(T);
+  const k = scale * b.scale, shift = (home.shiftHours || 0) + b.shift_hours;
+  const f = home.eventShare || 0, n = home.eventsPerDay || 0;
+  const share = (t) => {
+    const month = cfg.startDay == null ? DEFAULT_MONTH : monthOf(((cfg.startDay - 1 + Math.floor(t / spd)) % 365) + 1);
+    const hour = (t % spd) * h;
+    return MONTH_SHARE[month][Math.floor((((hour - shift) % 24) + 24) % 24)];
+  };
+  let events = null;
   for (let t = 0; t < T; t++) {
     const hour = (t % spd) * h;
-    let kw = (0.12 + morning * gauss(hour, 7.5, 1.5) + evening * gauss(hour, 20, 2)) * k;
+    if (f > 0 && t % spd === 0) {
+      const weights = Array.from({ length: 24 }, (_, c) => { let w = 0; for (let i = 0; i < perHour; i++) w += share(t + c * perHour + i); return w; });
+      const total = weights.reduce((a, v) => a + v, 0);
+      events = new Float64Array(24);
+      for (let e = 0; e < n; e++) {
+        let x = home.eventRng.u() * total, c = 0;
+        while (c < 23 && x >= weights[c]) { x -= weights[c]; c++; }
+        events[c] += f * DAILY_KWH / n;
+      }
+    }
+    let kw = ((1 - f) * DAILY_KWH * share(t) + (events ? events[Math.floor(hour)] : 0)) * k;
     if (inWindow(hour, b.window_start_hour, b.window_end_hour)) kw *= b.window_factor;
     if (b.extra_peak_kw > 0) {
       let d = Math.abs(hour - b.extra_peak_hour); d = Math.min(d, 24 - d);
@@ -581,6 +626,20 @@ function loadSeries(scale, cfg, rng, T, b = CONSUMPTION_TYPES[STANDARD], noiseKw
     out[t] = kw * h;
   }
   return out;
+}
+/* The home's own shift and activity generator: a stream of its own (as
+   HOME_STREAM in model.py), so PV and noise draws do not move. */
+const HOME_STREAM = 0x40e5;
+function homeDraws(id, seed) {
+  const r = makeRng((hashStr(id) ^ Math.imul((seed >>> 0) + 1, 2654435761) ^ HOME_STREAM) >>> 0);
+  const steps = Math.round(HOME_SPREAD.shiftHours * 4);
+  const shiftHours = (Math.floor(r.u() * (2 * steps + 1)) - steps) / 4;
+  return { shiftHours, eventShare: HOME_SPREAD.eventShare, eventsPerDay: HOME_SPREAD.eventsPerDay, eventRng: r };
+}
+/* Lognormal level with mean 1 and coefficient of variation levelCv. */
+function drawLevel(rng) {
+  const sigma = Math.sqrt(Math.log1p(HOME_SPREAD.levelCv ** 2));
+  return Math.exp(-sigma * sigma / 2 + sigma * rng.normal(0, 1));
 }
 function parseProfileCsv(text) {
   const lines = String(text || "").trim().split(/\r?\n/); if (lines.length < 2) throw new Error("CSV boş görünüyor.");
@@ -623,14 +682,14 @@ class Battery {
    default tables; tests/test_web.py checks them against config.py. Every
    number is an assumption (README, assumptions table). */
 const STANDARD = "standard";
-const consumptionBehavior = (o = {}) => ({ scale: 1, morning_peak_factor: 1, evening_peak_factor: 1, window_start_hour: 0, window_end_hour: 0, window_factor: 1, extra_peak_kw: 0, extra_peak_hour: 0, extra_peak_sigma_hours: 1, ...o });
+const consumptionBehavior = (o = {}) => ({ scale: 1, shift_hours: 0, window_start_hour: 0, window_end_hour: 0, window_factor: 1, extra_peak_kw: 0, extra_peak_hour: 0, extra_peak_sigma_hours: 1, ...o });
 const tradingBehavior = (o = {}) => ({ sell_margin: 0.25, buy_margin: 0.25, soc_pricing: true, window_start_hour: 0, window_end_hour: 0, window_sell_margin: 0.25, reserve_soc: 0, ...o });
 const CONSUMPTION_TYPES = {
   [STANDARD]: consumptionBehavior(),
-  night_shift: consumptionBehavior({ morning_peak_factor: 0, window_start_hour: 22, window_end_hour: 6, window_factor: 1.75 }),
+  night_shift: consumptionBehavior({ shift_hours: 9 }),
   home_office: consumptionBehavior({ window_start_hour: 9, window_end_hour: 17, window_factor: 1.5 }),
   ev_owner: consumptionBehavior({ extra_peak_kw: 1.5, extra_peak_hour: 21.5, extra_peak_sigma_hours: 1 }),
-  low_usage: consumptionBehavior({ scale: 0.6, evening_peak_factor: 0.5 }),
+  low_usage: consumptionBehavior({ scale: 0.65 }),
 };
 const TRADING_TYPES = {
   [STANDARD]: tradingBehavior(),
@@ -789,7 +848,7 @@ function simulate(sc, backend, profileMap, trace) {
       for (let t = 0; t < T; t++) { const k = t % prof.pv.length; gen[t] = x.type === "prosumer" ? prof.pv[k] * h : 0; load[t] = prof.load[k] * h; }
     } else {
       gen = x.type === "prosumer" ? solarSeries(+x.pvKwp || 0, cfg, rng, T) : new Float64Array(T);
-      load = loadSeries(Math.max(0.01, +x.loadScale || 1), cfg, rng, T, CONSUMPTION_TYPES[behaviors.consumption[i]]);
+      load = loadSeries(Math.max(0.01, +x.loadScale || 1), cfg, rng, T, CONSUMPTION_TYPES[behaviors.consumption[i]], 0.02, homeDraws(x.id, cfg.seed));
     }
     const battery = x.type === "prosumer" && +x.battKwh > 0 ? new Battery(+x.battKwh, cfg.batt, h) : null;
     return { idx: i, id: x.id, name: x.name, type: x.type, joinDay: Math.max(1, +x.joinDay || 1), gen, load, battery, cash: 0, fromCsv,
@@ -932,7 +991,7 @@ function kpis(run) {
 /* ================= ENGINE END ================= */
 
 /* ================= Scenarios ================= */
-const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.5, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
+const DEFAULT_CONFIG = () => ({ days: 3, startDay: 172, seed: 42, stepsPerDay: 96, feedIn: 1.2, retail: 3.24, sellMargin: 0.25, buyMargin: 0.25, minOrder: 0.01,
   batt: { maxChargeKw: 5, maxDischargeKw: 5, rte: 0.9, socMin: 0.1, socMax: 0.95, initSoc: 0.5, fade: 5e-5 },
   behavior: { consumptionShare: 0, tradingShare: 0 } });
 /* Shares outside [0, 1] or missing (older scenarios) become 0..1 / 0. */
@@ -968,8 +1027,8 @@ function typeOptions(axis, x) {
 }
 function genHouseholds(np, nc, pvPeak, batt, seed, startNo = 1, joinDay = 1) {
   const rng = makeRng((seed * 7919 + 17) >>> 0), out = [];
-  for (let i = 0; i < np; i++) { const no = startNo + i; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Prosumer-" + no, type: "prosumer", pvKwp: +(pvPeak * rng.uniform(0.8, 1.2)).toFixed(2), loadScale: +rng.uniform(0.7, 1.3).toFixed(2), battKwh: batt, joinDay, active: true }); }
-  for (let j = 0; j < nc; j++) { const no = startNo + np + j; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Consumer-" + no, type: "consumer", pvKwp: 0, loadScale: +rng.uniform(0.7, 1.3).toFixed(2), battKwh: 0, joinDay, active: true }); }
+  for (let i = 0; i < np; i++) { const no = startNo + i; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Prosumer-" + no, type: "prosumer", pvKwp: +(pvPeak * rng.uniform(0.8, 1.2)).toFixed(2), loadScale: +drawLevel(rng).toFixed(2), battKwh: batt, joinDay, active: true }); }
+  for (let j = 0; j < nc; j++) { const no = startNo + np + j; out.push({ id: "H" + String(no).padStart(2, "0"), name: "Consumer-" + no, type: "consumer", pvKwp: 0, loadScale: +drawLevel(rng).toFixed(2), battKwh: 0, joinDay, active: true }); }
   return out;
 }
 const PRESETS = [

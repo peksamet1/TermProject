@@ -516,7 +516,8 @@ def test_model_records_the_assigned_types():
 
 # --- Price behavior types ------------------------------------------------------
 
-BAND = 3.50 - 1.20
+RETAIL, FEED_IN = TariffConfig().retail_tl_per_kwh, TariffConfig().feed_in_tl_per_kwh
+BAND = RETAIL - FEED_IN
 SOC_WINDOW = dict(soc_min=0.10, soc_max=0.95)
 
 
@@ -529,10 +530,10 @@ def type_strategy(name: str) -> TradingStrategy:
 @pytest.mark.parametrize(
     "name, residual, price",
     [
-        ("opportunist", 1.0, 1.20 + 0.9 * BAND),  # 3.27
-        ("cheap_seller", 1.0, 1.20 + 0.05 * BAND),  # ~1.32
-        ("eager_buyer", -1.0, 3.50),
-        ("bargain_buyer", -1.0, 3.50 - 0.9 * BAND),  # 1.43
+        ("opportunist", 1.0, FEED_IN + 0.9 * BAND),  # ~3.04
+        ("cheap_seller", 1.0, FEED_IN + 0.05 * BAND),  # ~1.30
+        ("eager_buyer", -1.0, RETAIL),
+        ("bargain_buyer", -1.0, RETAIL - 0.9 * BAND),  # ~1.40
     ],
 )
 @pytest.mark.parametrize("soc", [0.10, 0.525, 0.95])  # fullness 0, 0.5, 1
@@ -541,7 +542,7 @@ def test_price_types_quote_the_table_price_at_any_soc(name, residual, price, soc
         agent_id=1, residual_kwh=residual, step=0, soc=soc, **SOC_WINDOW
     )
     assert order.price_tl_per_kwh == pytest.approx(price)
-    assert 1.20 <= order.price_tl_per_kwh <= 3.50
+    assert FEED_IN <= order.price_tl_per_kwh <= RETAIL
 
 
 def test_soc_pricing_off_ignores_the_battery_but_keeps_the_share():
@@ -549,8 +550,8 @@ def test_soc_pricing_off_ignores_the_battery_but_keeps_the_share():
     for soc in (0.10, 0.525, 0.95):
         ask = fixed.make_order(agent_id=1, residual_kwh=1.0, step=0, soc=soc, **SOC_WINDOW)
         bid = fixed.make_order(agent_id=1, residual_kwh=-1.0, step=0, soc=soc, **SOC_WINDOW)
-        assert ask.price_tl_per_kwh == pytest.approx(1.20 + 0.25 * BAND)
-        assert bid.price_tl_per_kwh == pytest.approx(3.50 - 0.25 * BAND)
+        assert ask.price_tl_per_kwh == pytest.approx(FEED_IN + 0.25 * BAND)
+        assert bid.price_tl_per_kwh == pytest.approx(RETAIL - 0.25 * BAND)
     # Only the price changes: the battery share follows SoC as before.
     standard = TradingStrategy(tariff=TariffConfig())
     for fullness in (0.0, 0.5, 1.0):
@@ -618,7 +619,7 @@ def test_night_seller_discharges_and_sells_high_in_the_window():
     assert home.battery_flow_kwh == pytest.approx(-1.25)
     assert order.side is OrderSide.SELL
     assert order.quantity_kwh == pytest.approx(0.2 + 1.25)
-    assert order.price_tl_per_kwh == pytest.approx(1.20 + 0.9 * BAND)
+    assert order.price_tl_per_kwh == pytest.approx(FEED_IN + 0.9 * BAND)
 
 
 def test_night_seller_covers_its_own_deficit_first():

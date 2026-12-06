@@ -18,7 +18,7 @@ Sayfa Python modelini çağırmaz. `microgrid/`'in kurallarını JavaScript'te y
 
 | Konu | Python karşılığı |
 |---|---|
-| Sentetik PV ve tüketim eğrileri, tüketim tipleri | `profiles/solar.py`, `profiles/consumption.py`, `model._make_consumption_profile` |
+| Sentetik PV (PVGIS tablosu, kırpılmış bulut ortalaması) ve tüketim eğrileri (EPİAŞ tablosu, ev başına seviye, kayma ve günlük etkinlikler), tüketim tipleri | `profiles/solar.py`, `profiles/consumption.py` (`profile_for`), `model._make_consumption_profile`, `HomeSpreadConfig` |
 | Tip tabloları, atama, uygunluk | `config.py` (`BehaviorConfig`), `model.assign_behaviors` |
 | Doluluğa göre pay ve fiyat, sabit marjlar, gece satıcısı | `agents/strategy.py` (`battery_target`, `make_order`) |
 | CDA: fiyat-zaman önceliği, orta nokta fiyat, defter | `market/cda.py` |
@@ -30,6 +30,7 @@ Sayfa Python modelini çağırmaz. `microgrid/`'in kurallarını JavaScript'te y
 
 - **Rastgele sayılar:**
   - Sayfanın kendi üreteci var (mulberry32). Python NumPy ve Mesa'nın üreteçlerini kullanır.
+  - Evin kayması ve günlük etkinlikleri sayfada da ayrı bir akıştan gelir (`homeDraws`); PV ve gürültü çekilişlerini kaydırmaz. Etkinliklerin hangi saate düştüğü iki tarafta farklıdır, kuralı aynıdır.
   - Bu yüzden aynı seed burada **başka rakamlar** verir, oranla atanan tipler de başka evlere düşer.
   - Rapora giren her sayı `experiments/` altındaki Python koşularından gelir. Bu sayfa ölçümün kaynağı değildir.
 - **ZeroMQ ve SimPy çalışmaz.** CDA süreç içinde koşar. Python'da `cda_zmq`'nun `cda` ile aynı sonucu verdiği `tests/test_zmq_market.py` ile doğrulanıyor. SimPy'nin batarya slotunun dakika döngüsü JavaScript'e taşındı; SimPy'nin kendisi yok.
@@ -67,8 +68,12 @@ Sayfa Python modelini çağırmaz. `microgrid/`'in kurallarını JavaScript'te y
   2. Sayfanın motoru bu izi yeniden oynatır. Profilleri ve sırayı kendi üretmez, izden okur.
   3. Her adımda karşılaştırılanlar: emirler, işlemler, her evin kasası ve SoC'si, artık, batarya planı ve uygulanan miktar, şebeke alım ve satışı, yedek, kapasite kaybı, ihlal, uyumlu hacim. Koşu sonunda `run_kpis`'in sayfada karşılığı olan bütün değerleri ve tip faturaları karşılaştırılır. Tolerans 1e-9.
   4. Koşulan durumlar: tipler kapalı (yaz ve kış, `cda` ve `logging`), karışık tipler (seed 42–44), bütün prosumer'lar gece satıcısı, birbirini ıskalayan fiyat tipleri, standart marj 0.75, ağır kapasite kaybıyla şebeke yedeği.
-- **Profil testi:** Her tüketim tipinin gürültüsüz eğrisi, modelin kendi kurduğu profille karşılaştırılır (2 gün, tolerans 1e-12). Adım başına tek gürültü çekilişi yapıldığı da sayılır.
-- **Sabit testi:** Sayfadaki tip tabloları, sıra, değer ve ağırlıklarıyla `BehaviorConfig()` ile birebir aynı olmalıdır. `config.py`'de bir değer değişip sayfa güncellenmezse bu test kırılır.
+- **Profil testi:**
+  - Her tüketim tipinin gürültüsüz ve etkinliksiz eğrisi, modelin kendi kurduğu profille (evin seviyesi ve kayması dahil) karşılaştırılır: 31 Aralık'tan iki gün (ay değişir), tolerans 1e-12.
+  - Etkinlikler kuralıyla sınanır: her gün enerjisini korur, en çok 4 saate düşer, 2000 günün ortalaması eğriye yakındır, tek gün sivridir.
+  - Adım başına tek gürültü çekilişi, etkinlikler açıkken de sayılır.
+  - PV eğrisi, bulut çarpanı merkezde sabitken `SolarProfile` ile karşılaştırılır (iki gün, 1e-12). İz testi PV'yi Python'dan okuduğu için bu farkı ancak bu test yakalar.
+- **Sabit testi:** Sayfadaki tip tabloları, sıra, değer ve ağırlıklarıyla `BehaviorConfig()` ile; EPİAŞ tablosu, `DAILY_KWH`, `HOME_SPREAD`, PV tablosu, bulut ortalaması ve varsayılan tarife Python'daki karşılıklarıyla birebir aynı olmalıdır. `config.py` ya da profil kodunda bir değer değişip sayfa güncellenmezse bu test kırılır.
 - **Atama testleri:**
   - oran ve yarım yukarı yuvarlama;
   - uygunluk;
@@ -97,3 +102,10 @@ Sayfa Python modelini çağırmaz. `microgrid/`'in kurallarını JavaScript'te y
 - **CDA defteri:** Eşleşmeden sonra 1e-12 kWh altındaki kalıntılar defterden düşüyor. Şebeke hacmi `CDAMarket` gibi defterden okunuyor.
 - **Eşik altı artık:** 0.01 kWh'nin altındaki artık ("dust") önceden iki kez ödeniyordu. Artık bir kez ödeniyor. Bu hatayı iz testi buldu.
 - **Davranış tipleri ve ölçümler:** Tipler, gece satıcısı, uyumlu hacim, eşleşme oranı ve tip faturaları eklendi.
+
+## Değişiklik notu (7 Aralık 2026, `calibration` dalı)
+
+- **PV:** Aylık tablo PVGIS İstanbul 2005–2023 (30°) ortalaması; tepe gücü 0.9 yerine kırpılmış bulut çarpanının gerçek ortalamasına (0.8773) bölünür.
+- **Tüketim:** EPİAŞ İstanbul mesken eğrisi × 6.89 kWh/gün; ev başına lognormal seviye (CV 0.3, Veri sekmesindeki "Tüketim ölçeği"), ±1 saat kayma ve günde 4 bir saatlik etkinlik. `night_shift` 9 saat kayma, `low_usage` ×0.65.
+- **Tarife:** Varsayılan perakende 3.24. Perakende kaydırıcısının adımı 0.01 (0.1 adımla 3.24 seçilemiyordu). Tarayıcıda kaydedilmiş senaryolar kendi tarifelerini korur.
+- Gerekçeler ve kaynaklar: ana README, "Kalibrasyon". Yukarıdaki süre ölçümü (5 Aralık) kalibrasyondan önce alındı.
