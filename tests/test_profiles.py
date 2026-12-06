@@ -4,7 +4,12 @@ import numpy as np
 import pytest
 
 from microgrid.config import CONSUMPTION_TYPES, BehaviorConfig
-from microgrid.profiles.consumption import EVENING_PEAK_KW, MORNING_PEAK_KW, ConsumptionProfile
+from microgrid.profiles.consumption import (
+    EPIAS_ISTANBUL_HOURLY_SHARE,
+    EVENING_PEAK_KW,
+    MORNING_PEAK_KW,
+    ConsumptionProfile,
+)
 from microgrid.profiles.solar import SolarProfile
 
 STEP_HOURS = 0.25
@@ -273,3 +278,13 @@ def test_invalid_behavior_params_rejected(rng):
         make_consumption(rng, extra_peak_kw=-1.0)
     with pytest.raises(ValueError):
         make_consumption(rng, extra_peak_sigma_hours=0.0)
+
+
+def test_epias_table_has_a_day_of_shares_per_month():
+    """Twelve months of 24 positive hourly shares, each month summing to 1
+    up to the six-decimal rounding; flat, as an aggregate of many homes is."""
+    table = np.array(EPIAS_ISTANBUL_HOURLY_SHARE)
+    assert table.shape == (12, 24)
+    assert (table > 0).all()
+    assert np.abs(table.sum(axis=1) - 1).max() < 5e-6
+    assert table.max() / table.min() < 2.5

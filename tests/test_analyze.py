@@ -459,3 +459,21 @@ def test_whatif_scales_pv_and_reproduces_the_model_run():
         assert summer.loc[scenario, "reduction_pct"] == pytest.approx(summer.loc["model", "reduction_pct"])
         band = (validate.TARIFF_2026_RETAIL - feed_in) / (3.50 - 1.20)
         assert summer.loc[scenario, "saving_tl"] == pytest.approx(band * summer.loc["model", "saving_tl"])
+
+
+def test_load_table_is_the_model_constant_format():
+    """``load_table`` takes the twelve Istanbul months in order; the source it
+    prints is the constant ``profiles/consumption.py`` holds, so the model's
+    table can be checked against a fresh run of the script."""
+    from microgrid.profiles.consumption import EPIAS_ISTANBUL_HOURLY_SHARE
+
+    model = np.array(EPIAS_ISTANBUL_HOURLY_SHARE)
+    epias = pd.DataFrame([{"month": m + 1, "region": region, **{str(h): model[m, h] for h in range(24)}}
+                          for m in reversed(range(12)) for region in ("istanbul", "turkey")])
+    table = validate.load_table(epias)
+    assert table == pytest.approx(model)
+    namespace = {}
+    exec(validate.load_table_source(table), namespace)
+    assert namespace["EPIAS_ISTANBUL_HOURLY_SHARE"] == EPIAS_ISTANBUL_HOURLY_SHARE
+    with pytest.raises(ValueError, match="twelve months"):
+        validate.load_table(epias[epias["month"] != 6])

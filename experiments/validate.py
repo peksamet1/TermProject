@@ -28,7 +28,9 @@ also shown without them.
 - Load, Turkey: EPİAŞ weighted profile coefficients for 2021, residential
   single-time group: the share of a month's energy in each hour, per
   distribution company. An aggregate of many homes, so it is smoother than
-  one home; it is the curve to compare the community total with.
+  one home; it is the curve to compare the community total with. With all
+  twelve months, the Istanbul shares are also written as the constant the
+  model's base load curve uses (``load_table.py.txt``, Kalibrasyon Planı).
 - What if: the same ``MicrogridModel`` with two settings it already has, the
   PV peak power scaled to PVGIS and the standard home's peak factors and
   window fitted to the EPİAŞ shape, to measure how much the two gaps move
@@ -40,7 +42,7 @@ Run from the repo root once the data is downloaded (see data/README.md):
 
 writes ``results/validation/``: ``pv_monthly.csv``, ``pv_years.csv``, ``load_shape.csv``,
 ``load_homes.csv``, ``epias_shape.csv``, ``whatif_runs.csv``, ``pv.png``, ``load.png``,
-``epias.png`` and ``summary.md``. Reading the twelve EPİAŞ workbooks takes about
+``epias.png``, ``summary.md`` and, with a full EPİAŞ year, ``load_table.py.txt``. Reading the twelve EPİAŞ workbooks takes about
 a minute; ``--skip-whatif`` leaves out the model runs.
 """
 
@@ -355,6 +357,27 @@ def epias_comparison(paths: list[Path]) -> pd.DataFrame:
                          "midday_share": float(shape[11:16].sum()), **_shape_stats(shape, reference),
                          **{str(h): shape[h] for h in range(24)}})
     return pd.DataFrame(rows)
+
+
+def load_table(epias: pd.DataFrame, region: str = "istanbul") -> np.ndarray:
+    """12 x 24 hourly shares, one row per month (January first), for the
+    model's base load curve (Kalibrasyon Planı, Aşama 1). All twelve months
+    are needed: a missing one would leave a hole in the model's year."""
+    rows = epias[epias["region"] == region].sort_values("month")
+    if rows["month"].tolist() != list(range(1, 13)):
+        raise ValueError(f"{region}: need all twelve months, got {rows['month'].tolist()}")
+    return rows[[str(h) for h in range(24)]].to_numpy()
+
+
+def load_table_source(table: np.ndarray, name: str = "EPIAS_ISTANBUL_HOURLY_SHARE") -> str:
+    """``table`` as the Python constant pasted into ``profiles/consumption.py``:
+    six decimals, three lines of eight hours per month."""
+    lines = [f"{name} = ("]
+    for month, row in zip(MONTHS, table):
+        lines.append(f"    (  # {month}")
+        lines += ["        " + " ".join(f"{v:.6f}," for v in row[start:start + 8]) for start in (0, 8, 16)]
+        lines.append("    ),")
+    return "\n".join(lines + [")"]) + "\n"
 
 
 # --- What if: the run with the PV and load the data point to ----------------
@@ -729,6 +752,8 @@ def main(argv: list[str] | None = None) -> int:
         epias.to_csv(args.out / "epias_shape.csv", index=False)
         plot_epias(epias, settings, args.out / "epias.png")
         extra += _epias_lines(epias)
+        if sorted(epias.loc[epias["region"] == "istanbul", "month"]) == list(range(1, 13)):
+            (args.out / "load_table.py.txt").write_text(load_table_source(load_table(epias)), encoding="utf-8")
     if runs is not None:
         runs.to_csv(args.out / "whatif_runs.csv", index=False)
         extra += _whatif_lines(runs, settings, args.seeds, args.whatif_days)
