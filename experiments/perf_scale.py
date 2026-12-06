@@ -129,6 +129,8 @@ def make_config(
     consumption_share: float | None = None,
     trading_share: float | None = None,
     margin: float | None = None,
+    level_cv: float | None = None,
+    event_share: float | None = None,
 ) -> SimulationConfig:
     """One run's config. Keyword overrides are the Phase 6 sensitivity knobs.
 
@@ -176,6 +178,14 @@ def make_config(
         types = config.behavior.trading_types
         types[STANDARD] = dataclasses.replace(types[STANDARD], sell_margin=margin, buy_margin=margin)
         config.behavior.validate()
+    if level_cv is not None or event_share is not None:
+        spread = config.home_spread
+        config.home_spread = dataclasses.replace(
+            spread,
+            level_cv=spread.level_cv if level_cv is None else level_cv,
+            event_share=spread.event_share if event_share is None else event_share,
+        )
+        config.home_spread.validate()
     if profiles:
         config.profile_source = "csv"
         config.profile_csv_path = profiles

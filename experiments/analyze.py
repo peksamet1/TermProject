@@ -72,6 +72,12 @@ RETAIL_TL = (2.0, 3.24, 5.0)
 # Planı, Aşama 5).
 FEED_IN_TL = (0.494065, 1.20)
 BEHAVIOR_SHARES = (0.0, 0.1, 0.2, 0.3, 0.5)
+# Per-home variation of the load (HomeSpreadConfig, Kalibrasyon Planı,
+# Aşama 3): both are assumptions. Level CV: 0.17 is the old uniform 0.7-1.3
+# scale, 0.5 near the five OPSD homes (0.52). Activity share: 0 leaves every
+# home as flat as the EPİAŞ mean, 0.5 is peakier than OPSD.
+LEVEL_CV = (0.17, 0.3, 0.5)
+EVENT_SHARES = (0.0, 0.3, 0.5)
 MARGINS = (0.25, 0.5, 0.75, 1.0)
 DEFAULTS = {
     "start_day_of_year": SEASON_DAYS["summer"],
@@ -83,6 +89,8 @@ DEFAULTS = {
     "consumption_share": 0.0,
     "trading_share": 0.0,
     "margin": 0.25,
+    "level_cv": 0.3,
+    "event_share": 0.3,
 }
 SWEEPS = {
     "battery_kwh": ("battery_capacity_kwh", BATTERY_KWH),
@@ -93,6 +101,8 @@ SWEEPS = {
     "trading_share": ("trading_share", BEHAVIOR_SHARES),
     "consumption_share": ("consumption_share", BEHAVIOR_SHARES),
     "margin": ("margin", MARGINS),
+    "level_cv": ("level_cv", LEVEL_CV),
+    "event_share": ("event_share", EVENT_SHARES),
 }
 # The value each behavior sweep also runs on cda_zmq (first seed only).
 ZMQ_CHECK = {"trading_share": 0.2, "consumption_share": 0.2, "margin": 0.75}
@@ -444,6 +454,8 @@ def _axis_label(sweep: str) -> str:
         "trading_share": "Share of homes with a trading type",
         "consumption_share": "Share of homes with a consumption type",
         "margin": "Margin of the standard type (share of the band)",
+        "level_cv": "Spread of the homes' daily energy (CV)",
+        "event_share": "Share of a day's energy in one-hour activities",
     }[sweep]
 
 

@@ -59,6 +59,19 @@ def test_default_mix_is_unchanged_and_share_overrides_it():
         make_config(10, "cda", retail_tl_per_kwh=1.2)
 
 
+def test_tariff_and_home_spread_overrides():
+    low = make_config(10, "cda", feed_in_tl_per_kwh=0.494065)
+    assert low.tariff.feed_in_tl_per_kwh == 0.494065
+    assert low.tariff.retail_tl_per_kwh == make_config(10, "cda").tariff.retail_tl_per_kwh
+    with pytest.raises(ValueError):
+        make_config(10, "cda", feed_in_tl_per_kwh=3.5)
+    flat = make_config(10, "cda", level_cv=0.17, event_share=0.0)
+    assert (flat.home_spread.level_cv, flat.home_spread.event_share) == (0.17, 0.0)
+    assert flat.home_spread.events_per_day == make_config(10, "cda").home_spread.events_per_day
+    with pytest.raises(ValueError):
+        make_config(10, "cda", event_share=1.0)
+
+
 def test_summarize_reports_mean_and_sample_std_and_skips_zmq():
     rows = [
         _row(1, "logging", 0.40, 0.0),
