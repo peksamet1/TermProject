@@ -305,6 +305,79 @@ gelir); enerji sütunları önceki koşuyla aynıdır. Yalnızca tasarruf deği�
 perakende 3.50 iken 102.3 / 77.8 TL'ydi. Oran (0.887) fiyat bandının
 daralmasına (2.30 → 2.04 TL/kWh) eşittir.
 
+### Yıllık koşu
+
+Yukarıdaki sonuçlar 3 günlük pencerelerden. Kriter 4'ün ölçümü (Mimari §8)
+"CSV verisinin tamamıyla koşu hatasız biter" der. Bu yüzden iki profil de
+365 gün (35 040 adım) kesintisiz koşuldu. Yeni kod yok; komutlar:
+
+```
+python -m experiments.perf_scale --agents 10 --days 365 --profiles data/profiles_istanbul.csv --start "2012-12-30 00:00:00"
+python -m experiments.perf_scale --agents 10 --days 365 --seed 42
+```
+
+**Koşul:** 10 ajan (6 prosumer + 4 consumer), üç backend, kalibre edilmiş
+model. Gerçek profil: Ausgrid + PVGIS dosyasının tamamı (2012-12-30 →
+2013-12-29, kaydırılmış takvim). Sentetik: 21 Haziran'dan başlar, yılı sarar.
+7 Aralık 2026, `yearly-run` dalı, macOS 27.2.1 arm64 (Apple M3), Python 3.13.1.
+
+**Doğruluk (kriter 4):** Altı koşunun hepsi hatasız bitti. Kısıt ihlali 0,
+adım başına enerji dengesi hatası ≤ 1.8e-15 kWh, Mesa-SimPy saati ayrışmadı.
+`cda_zmq` iki profilde de `cda` ile aynı işlemleri ve faturayı verdi (gerçek
+61 987, sentetik 78 873 işlem). Mesaj kaybı, zaman aşımı, NACK ve geç mesaj 0.
+Fallback 0 kWh.
+
+**Sonuç (yıl toplamı, `logging` → `cda`):**
+
+| Profil | Bağımlılık | Azalma | Consumer faturasında azalma | Topluluk tasarrufu (TL / yıl) | Yerel takas (kWh / yıl) |
+|---|---|---|---|---|---|
+| Gerçek (Ausgrid + PVGIS) | %59.6 → %45.5 | %23.5 | %12.2 | 6987.5 | 3425.2 |
+| Sentetik, seed 42 | %49.8 → %29.4 | %40.9 | – | 10019.6 | – |
+| Sentetik, seed 42–49 | %48.7 → %29.5 | %39.4 ± 2.6 | %17.8 | 9895.5 | 4850.7 |
+
+Seed 42–49 satırı ve aylık tablo repo dışı bir betikle, aynı config'lerle
+koşulup DataCollector çıktısından aya bölündü (`logging` ve `cda`). Betiğin
+yıl toplamı gerçek profilde `perf_scale` ile birebir aynı (6987.5 TL, %23.5).
+Gerçek profilde seed yalnızca aktivasyon sırasını değiştirir ve sonuç
+değişmez (yukarıda), bu yüzden tek koşu.
+
+**Ay ay azalma** (sentetik: seed 42–49 ortalaması; gerçek: tek koşu):
+
+| Ay | Sentetik | Gerçek | | Ay | Sentetik | Gerçek |
+|---|---|---|---|---|---|---|
+| Ocak | %26.0 | %9.4 | | Temmuz | %54.3 | %38.8 |
+| Şubat | %31.6 | %13.5 | | Ağustos | %50.3 | %42.7 |
+| Mart | %39.5 | %24.7 | | Eylül | %43.8 | %34.5 |
+| Nisan | %44.7 | %30.5 | | Ekim | %36.2 | %24.7 |
+| Mayıs | %49.1 | %37.4 | | Kasım | %28.2 | %16.7 |
+| Haziran | %54.8 | %41.7 | | Aralık | %24.3 | %12.2 |
+
+- **3 günlük pencereler yılı doğru temsil ediyor.** Sentetik Haziran %54.8
+  (3 günlük yaz penceresi %54.3), Aralık %24.3 (kış penceresi %24.6). Yıl
+  ortalaması iki pencerenin arasında: %39.4.
+- **Gerçek profilde azalma her ay daha düşük.** Yıllık %23.5. Bu profil
+  Avustralya hanelerinden gelir ve kış ayları daha zayıf (Ocak %9.4).
+- **Consumer faturası yılda %12–18 azalıyor.** Gerçek profilde %12.2,
+  sentetikte %17.8. Literatürdeki yıllık ~%12.4 ile aynı mertebede (aşağıda).
+
+**Batarya yıpranması:** Yılda kapasitenin ortalama %0.44'ü (sentetik) ve
+%0.49'u (gerçek) gidiyor; evden eve %0.21–0.70. Bu, 41–139 eşdeğer tam döngü
+demek (ortalama 88 ve 98). Günde bir tam döngü yılda 365 olurdu; batarya kuralı
+fazlanın ve açığın yalnızca bir payını bataryaya verdiği için batarya az
+çalışıyor (bkz. "Kısıtlar"). `fade_loss_kwh` KPI'ı 0 çıkar: kapasite kaybını
+değil, küçülen kapasiteye sığmayıp kırpılan enerjiyi sayar; SoC üst sınırı
+0.95 olduğu için kırpma olmadı. Ölçüm `cda` koşusunun sonunda bataryaların
+`capacity_kwh` / `nominal_capacity_kwh` oranından alındı.
+
+**Süre:** Yıllık koşu adım başına p50 8–11 ms (`logging`, `cda`) ve 21–23 ms
+(`cda_zmq`) sürdü; 3 günlük koşuda 0.24 ms ve 3.06 ms. Koşu başına 5–14
+dakika. Sebebi ölçüldü: `LoggingMarket.orders_at` o adımın emirlerini
+bulmak için koşunun bütün emir geçmişini tarıyor ve her adımda birkaç kez
+çağrılıyor. Adım süresi koşu uzadıkça büyüyor (10 ajan, `logging`: 3 günde
+0.28, 30 günde 0.61 ms). Sonuçları etkilemez. Emirleri adıma göre
+indekslemek bunu düzeltir; piyasa koduna dokunduğu için yapılmadı. Yıllık
+koşuda bile adım p95'i 43 ms, 15 dakikalık adımın çok altında.
+
 ## Kalibrasyon
 
 Testler modelin tutarlı olduğunu gösterir, gerçekçi olduğunu değil. Sentetik
@@ -369,14 +442,18 @@ Sonucumuz benzer çalışmalarla aynı büyüklükte mi? (Model Doğrulama Plan�
 Aşama 6.) Konut P2P çalışmalarının çoğu bizim ana ölçümüz olan "P2P'siz
 duruma göre şebeke bağımlılığındaki azalma"yı değil, maliyet azalmasını
 raporluyor. Bu yüzden aynı türden ölçüleri kendi koşularımızdan da çıkardık:
-10 ajan, 3 gün, seed 42–49 (n=8), `logging` ile `cda`, 7 Aralık 2026.
+10 ajan, seed 42–49 (n=8), `logging` ile `cda`, 7 Aralık 2026. Yaz ve kış 3
+günlük pencere, yıl 365 gün ("Yıllık koşu").
 
-| Ölçü | Yaz | Kış |
-|---|---|---|
-| Bağımlılıktaki azalma | %54.3 ± 3.1 | %24.6 ± 2.3 |
-| Öz yeterlilik (1 − bağımlılık), P2P'siz → P2P'li | 0.54 → 0.79 | 0.42 → 0.57 |
-| Consumer'ların toplam faturasındaki azalma | %23.3 ± 0.8 | %12.5 ± 0.6 |
-| PV üretimi / tüketim | 2.29 | 0.85 |
+| Ölçü | Yaz | Kış | Yıl |
+|---|---|---|---|
+| Bağımlılıktaki azalma | %54.3 ± 3.1 | %24.6 ± 2.3 | %39.4 ± 2.6 |
+| Öz yeterlilik (1 − bağımlılık), P2P'siz → P2P'li | 0.54 → 0.79 | 0.42 → 0.57 | 0.51 → 0.71 |
+| Consumer'ların toplam faturasındaki azalma | %23.3 ± 0.8 | %12.5 ± 0.6 | %17.8 |
+| PV üretimi / tüketim | 2.29 | 0.85 | 1.69 (seed 42) |
+
+Gerçek profilde (Ausgrid + PVGIS) yıllık azalma %23.5, consumer faturasındaki
+azalma %12.2.
 
 Özetini okuyabildiğimiz kaynaklar:
 
@@ -387,10 +464,10 @@ raporluyor. Bu yüzden aynı türden ölçüleri kendi koşularımızdan da çı
 | Saxena vd. (2019), [arXiv:1907.12370](https://arxiv.org/abs/1907.12370) | Konut topluluğu, çift taraflı açık artırma, blokzincir | Haftalık %6 tasarruf, tepe talepte %46 azalma | Özette belirtilmemiş |
 
 **Değerlendirme:**
-- **Fatura azalması aynı büyüklükte.** Kış consumer faturasındaki %12.5'lik azalma, Long vd.'nin yıllık ~%12.4'üyle aynı mertebede. Yaz %23.3 daha yüksek; yıllık ortalamamız bu ikisinin arasında olur, ama yıllık koşu yapılmadı.
+- **Fatura azalması aynı büyüklükte.** Yıllık consumer faturasındaki azalma sentetik profilde %17.8, gerçek profilde %12.2. Long vd.'nin yıllık ~%12.4'üyle aynı mertebede; sentetik profil biraz daha yüksek.
 - **Topluluk maliyeti karşılaştırılamıyor.** Yazın topluluk şebekeye sattığından fazla kazanıyor, yani faturası negatif. Bu durumda "%30 düşük" gibi bir yüzde anlamsız.
 - **Yaz azalması (%54) bulduğumuz diğer rakamların üstünde.** Sebebi büyük olasılıkla Haziran'da PV'nin tüketimin 2.3 katı olması: satılacak fazla bol, kısıtlayan alıcı tarafı. Kışın PV/tüketim 0.85 ve azalma %25.
-- **Bizi iyimser yapan varsayımlar:** Ağ kaybı yok, iletişim kayıpsız, yalnızca 3 günlük pencereler.
+- **Bizi iyimser yapan varsayımlar:** Ağ kaybı yok, iletişim kayıpsız. Fatura 15 dakikalık; aylık mahsuplaşma modellenmedi (aşağıda).
 - **Karşılaştırmanın sınırı:** Okuyabildiğimiz özetlerin hiçbiri bizim tanımımızla bir "P2P'siz bağımlılık" rakamı vermiyor. Bu yüzden ana sonucumuz için doğrudan bir literatür aralığı veremiyoruz; aralık yalnızca fatura üzerinden kurulabildi.
 
 ### Kısıtlar

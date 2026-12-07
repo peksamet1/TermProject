@@ -130,8 +130,8 @@ def test_season_windows_follow_day_of_year(tmp_path):
     windows = season_windows(str(path), days=3, summer_start=None, winter_start=None)
     summer = pd.Timestamp(windows["summer"])
     winter = pd.Timestamp(windows["winter"])
-    assert abs(summer.dayofyear - 172) <= 1
-    assert abs(winter.dayofyear - 355) <= 1
+    assert abs(summer.day_of_year - 172) <= 1
+    assert abs(winter.day_of_year - 355) <= 1
     assert season_windows(None, 3, None, None) == {"summer": None, "winter": None}
 
 
