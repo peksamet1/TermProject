@@ -145,36 +145,37 @@ python -m experiments.perf_scale                        # results/perf_scale.csv
 python -m experiments.perf_scale --profiles data/profiles_istanbul.csv --start 2013-01-15
 ```
 
-Koşul: 3 gün (288 adım, 21 Haziran'dan), seed 42, sentetik profiller, %60
-prosumer / %40 consumer; Linux 6.18 x86_64 (4 çekirdek), Python 3.13.18, Mesa
-3.5.2, SimPy 4.1.2, pyzmq 27.3.0, libzmq 4.3.5; her hücre tek koşu. `cda_zmq`
-30 ajana kadar tcp, üstünde `inproc` kullanır (`--transport auto`): bu makinede
-50 düğüm tcp el sıkışması 5 sn'de bitmedi (bkz. "Bilinen sınırlar"); yalnızca
-adres değişir, protokol aynıdır.
+Koşul: 3 gün (288 adım, 21 Haziran'dan), seed 42, kalibre edilmiş sentetik
+profiller, %60 prosumer / %40 consumer, perakende 3.24 / geri alım 1.20 TL/kWh;
+7 Aralık 2026, `edge-cases` dalı (eb6d016), macOS 27.2.1 arm64 (Apple M3, 8
+çekirdek), Python 3.13.1, Mesa 3.5.4, SimPy 4.1.2, pyzmq 27.3.0, libzmq 4.3.5;
+her hücre tek koşu. `cda_zmq` 30 ajana kadar tcp, üstünde `inproc` kullanır
+(`--transport auto`): Faz 5'teki Linux makinesinde 50 düğüm tcp el sıkışması 5
+sn'de bitmedi (bkz. "Bilinen sınırlar"); yalnızca adres değişir, protokol aynıdır.
 
 **Hız: adım süresi ve aşamalara dağılımı (p50, ms)**
 
 | N | backend | adım p50 / p95 | ajan | piyasa | SimPy | veri toplama |
 |---|---|---|---|---|---|---|
-| 10 | logging | 0.38 / 0.50 | 0.09 | 0.05 | 0.19 | 0.04 |
-| 10 | cda | 0.38 / 0.51 | 0.11 | 0.04 | 0.19 | 0.04 |
-| 10 | cda_zmq (tcp) | 5.32 / 8.65 | 0.91 | 3.65 | 0.24 | 0.07 |
-| 30 | logging | 1.12 / 1.86 | 0.24 | 0.15 | 0.61 | 0.11 |
-| 30 | cda | 1.50 / 2.03 | 0.41 | 0.15 | 0.76 | 0.15 |
-| 30 | cda_zmq (tcp) | 44.26 / 65.06 | 3.22 | 40.16 | 0.75 | 0.15 |
-| 50 | logging | 1.71 / 2.49 | 0.37 | 0.26 | 0.96 | 0.15 |
-| 50 | cda | 1.98 / 2.78 | 0.61 | 0.21 | 0.99 | 0.15 |
-| 50 | cda_zmq (inproc) | 98.00 / 158.80 | 5.78 | 90.19 | 1.15 | 0.20 |
+| 10 | logging | 0.24 / 0.29 | 0.06 | 0.03 | 0.11 | 0.04 |
+| 10 | cda | 0.25 / 0.30 | 0.07 | 0.02 | 0.11 | 0.04 |
+| 10 | cda_zmq (tcp) | 3.06 / 3.69 | 0.42 | 2.47 | 0.11 | 0.04 |
+| 30 | logging | 0.65 / 0.81 | 0.15 | 0.08 | 0.34 | 0.10 |
+| 30 | cda | 0.73 / 0.84 | 0.22 | 0.07 | 0.34 | 0.10 |
+| 30 | cda_zmq (tcp) | 24.53 / 28.49 | 1.51 | 22.55 | 0.35 | 0.11 |
+| 50 | logging | 1.09 / 1.32 | 0.25 | 0.14 | 0.56 | 0.16 |
+| 50 | cda | 1.19 / 1.39 | 0.39 | 0.12 | 0.56 | 0.16 |
+| 50 | cda_zmq (inproc) | 53.22 / 63.05 | 2.51 | 49.97 | 0.58 | 0.18 |
 
-- `cda_zmq`'da sürenin %70-92'si piyasa aşamasında: bariyer (STATUS ve ORDER'ların
+- `cda_zmq`'da sürenin %81-94'ü piyasa aşamasında: bariyer (STATUS ve ORDER'ların
   herkese ulaşması) ve TRADE/NACK onay turları. Ajan aşaması da yayın yaptığı için
-  büyür. SimPy 50 ajanda bile ~1 ms; süreç içi backend'lerde adımın yaklaşık
-  yarısı, `cda_zmq`'da %5'in altında.
-- 50 ajanda adım p95'i 159 ms: 15 dakikalık bir adım için gerçek zamanın çok
-  altında. 3 günlük 50 ajan koşusu ~30 sn sürüyor.
+  büyür. SimPy 50 ajanda bile ~0.6 ms; süreç içi backend'lerde adımın yaklaşık
+  yarısı, `cda_zmq`'da %4'ün altında.
+- 50 ajanda adım p95'i 63 ms: 15 dakikalık bir adım için gerçek zamanın çok
+  altında. 3 günlük 50 ajan `cda_zmq` koşusu ~15 sn sürüyor.
 
 **Doğruluk:** dokuz koşunun hepsinde kısıt ihlali 0, adım başına enerji dengesi
-hatası ≤ 7e-15 kWh (kayan nokta), Mesa-SimPy saati hiç ayrışmadı (`SyncError`
+hatası ≤ 5.3e-15 kWh (kayan nokta), Mesa-SimPy saati hiç ayrışmadı (`SyncError`
 yok). `cda_zmq` her N'de `cda` ile aynı işlem sayısını, aynı yerel hacmi ve aynı
 faturaları verdi (`same_as_cda`). İletişimde kayıp, zaman aşımı, NACK ve geç
 mesaj 0; önerilen her işlem onaylandı.
@@ -183,22 +184,28 @@ mesaj 0; önerilen her işlem onaylandı.
 
 | N | şebeke bağımlılığı baseline → P2P | azalma | işlem başarı oranı | talep karşılama | topluluk faturası baseline → P2P (TL) | tasarruf (TL) |
 |---|---|---|---|---|---|---|
-| 10 | %37.5 → %24.3 | %35.3 | 0.116 | 0.353 | −209.1 → −274.0 | 64.8 |
-| 30 | %39.5 → %24.7 | %37.5 | 0.116 | 0.375 | −721.3 → −925.3 | 204.0 |
-| 50 | %39.3 → %24.5 | %37.6 | 0.115 | 0.376 | −1217.7 → −1550.1 | 332.5 |
+| 10 | %46.9 → %19.6 | %58.3 | 0.255 | 0.583 | −90.1 → −200.4 | 110.4 |
+| 30 | %45.8 → %20.1 | %56.0 | 0.236 | 0.560 | −323.4 → −635.3 | 311.9 |
+| 50 | %43.7 → %20.1 | %54.2 | 0.228 | 0.542 | −521.2 → −1006.4 | 485.2 |
 
-Bu tablo Faz 5 ölçümüdür ve kalibrasyondan önceki modelle alındı (eski PV tablosu ve tüketim eğrisi, perakende 3.50). O sırada batarya, netin güç ve pencere sınırına kadar olan kısmını alıyordu. Aşağıdaki Faz 6 tabloları doluluk payı ve kalibre edilmiş modelle yeniden koşuldu.
+Bu tablo tek seed'dir (42). 10 ajan satırı Faz 6'daki aynı koşuyla birebir
+aynıdır (%58.27); 8 seed'in ortalaması %54.3 ± 3.1 (aşağıda), seed 42 ikinci en
+yüksek değer. Kalibrasyondan önceki Faz 5 ölçümü
+(5 Aralık 2026, Linux 6.18 x86_64, 4 çekirdek; eski PV ve tüketim eğrisi,
+perakende 3.50, eski batarya kuralı) azalmayı %35-38, 50 ajanda adım p95'ini
+159 ms vermişti; süre farkının bir kısmı makine farkıdır.
 
 - Şebeke bağımlılığı = şebekeden alım / toplam tüketim. Fatura negatif: Haziran'da
   topluluk şebekeye sattığından fazla kazanıyor; P2P bu kazancı artırıyor.
 - İşlem başarı oranı = yerelde karşılanan emir hacmi / toplam emir hacmi (her
-  yerel kWh bir alış ve bir satış emrini doldurur). Yazın satış hacmi alışın ~5
-  katı olduğu için oran düşük; talep karşılama (yerel kWh / alış emri hacmi)
-  hanelerin şebekeye kalan talebinin ~%37'sinin komşulardan geldiğini gösteriyor.
-- Gecikme (`cda_zmq`, p50 / p95 ms): PUB-SUB 1.81 / 3.70 (10, tcp), 20.89 / 38.21
-  (30, tcp), 38.82 / 87.61 (50, inproc); onay RTT 0.62 / 1.38, 1.83 / 3.49,
-  1.58 / 3.65; bariyer 2.77 / 4.28, 33.47 / 48.25, 73.33 / 113.51.
-- Fallback 3 günde ≤ 0.0006 kWh (hepsi export), kapasite kaybı ≤ 4e-5 kWh.
+  yerel kWh bir alış ve bir satış emrini doldurur). Yazın satış hacmi alışın
+  ~3.6-3.7 katı olduğu için oran düşük; talep karşılama (yerel kWh / alış emri
+  hacmi) hanelerin şebekeye kalan talebinin %54-58'inin komşulardan geldiğini
+  gösteriyor.
+- Gecikme (`cda_zmq`, p50 / p95 ms): PUB-SUB 0.97 / 1.67 (10, tcp), 10.13 / 16.98
+  (30, tcp), 19.46 / 37.45 (50, inproc); onay RTT 0.53 / 1.12, 1.69 / 3.42,
+  1.94 / 3.79; bariyer 1.53 / 1.75, 17.09 / 19.41, 37.29 / 43.28.
+- Fallback ve kapasite kaybı bu koşularda 0 kWh.
 
 Rakamlar tek makinede tek koşudur; mutlak süreler makineye göre değişir,
 oranlar ve doğruluk sonuçları değişmez. Gerçek veri geldiğinde aynı deney
@@ -267,10 +274,10 @@ en çok ~2 puan oynatır, seed sapmasının içinde.
 Bu koşu: 7 Aralık 2026, `calibration` dalı (0c55e89), macOS 26.6.2 arm64,
 Python 3.13.1; 417 koşu hatasız, 40 sn. Mutlak süreler makineye göredir.
 
-Gerçek profil aşağıdaki tabloda kalibrasyondan **önce** koşuldu ve yeniden
-koşulmadı; gerçek profil sentetik eğriyi kullanmadığı için tüketim ve PV
-değişmez, ama tarife o koşuda 3.50'ydi. Gerçek profil aynı betikle üretildi (`results/analysis_istanbul/`). Girdi:
-Ausgrid Solar Home 2012–2013 (CC BY 4.0) ve İstanbul PVGIS 2019. Ayarlar
+Gerçek profil aynı betikle, kalibre edilmiş tarifeyle (3.24 / 1.20) koşuldu
+(`results/analysis_istanbul/`): 7 Aralık 2026, `edge-cases` dalı (eb6d016),
+macOS 27.2.1 arm64, Python 3.13.1; 417 koşu hatasız, ~2 dk. Girdi: Ausgrid
+Solar Home 2012–2013 ve İstanbul PVGIS 2019. Ayarlar
 `microgrid/profiles/real_data.py` içinde: yarım saat iki eşit 15 dakikaya
 bölünür, tüketim ~6.6 kWh/gün olacak şekilde tek katsayıyla ölçeklenir
 (dosyada 6.58), tarihler 182 gün kaydırılır, PV = PVGIS kW/kWp × hanenin
@@ -278,7 +285,10 @@ kWp'si (dosyada ortalama 19.7 kWh/gün). Yaz penceresi 2013-06-21, kış
 2013-12-21. OPSD ana sonuç değildir. Resmi Ausgrid sayfası dosyayı artık
 vermediği için kullanılan kopya
 [pierreh.eu](https://pierreh.eu/downloads/Ausgrid_solar_home_data.zip)
-üzerindeki CC BY 4.0 arşividir (`Solar home 2012-2013.csv`).
+üzerindeki arşivdir (`Solar home 2012-2013.csv`). Arşivin README'sine göre
+Ausgrid veriyi 2014'te CC BY 3.0 Australia lisansıyla yayımladı. SHA-256
+(7 Aralık 2026): zip `5a766f52b6c8b3b72730380f4422e478934bc94640a4b089dd0e0e3c055c5d82`,
+CSV `e4be46b3c9991c65735a9545319a2f1c33be8e639c75a17a88e0323a8e5098be`.
 
 Bu profilde her alış fiyatı her satış fiyatının üstündedir, toplam eşleşen
 kWh aktivasyon sırasından bağımsızdır. Seed'ler aynı sayıyı verdiği için
@@ -287,8 +297,13 @@ ihlali 0.
 
 | Mevsim | Bağımlılık baseline → P2P | Azalma | Talep karşılama | Tasarruf (TL / 3 gün) |
 |---|---|---|---|---|
-| Yaz (21 Haziran) | %56.0 → %30.8 | %44.9 | 0.449 | 102.3 |
-| Kış (21 Aralık) | %68.3 → %57.8 | %15.3 | 0.153 | 77.8 |
+| Yaz (21 Haziran) | %56.0 → %30.8 | %44.9 | 0.449 | 90.8 |
+| Kış (21 Aralık) | %68.3 → %57.8 | %15.3 | 0.153 | 69.0 |
+
+Kalibrasyon bu profilde tüketimi ve PV'yi değiştirmez (ikisi de dosyadan
+gelir); enerji sütunları önceki koşuyla aynıdır. Yalnızca tasarruf değişti:
+perakende 3.50 iken 102.3 / 77.8 TL'ydi. Oran (0.887) fiyat bandının
+daralmasına (2.30 → 2.04 TL/kWh) eşittir.
 
 ## Kalibrasyon
 
@@ -348,6 +363,36 @@ Türkiye'de evler gündüz daha çok tüketiyor, güneş enerjisi komşuda daha 
 kullanılıyor (yaz +10.3, kış +12.8 puan). Tarife enerjiye dokunmaz, yalnızca
 TL'yi değiştirir. Koşul: 7 Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1.
 
+### Literatürle karşılaştırma
+
+Sonucumuz benzer çalışmalarla aynı büyüklükte mi? (Model Doğrulama Planı,
+Aşama 6.) Konut P2P çalışmalarının çoğu bizim ana ölçümüz olan "P2P'siz
+duruma göre şebeke bağımlılığındaki azalma"yı değil, maliyet azalmasını
+raporluyor. Bu yüzden aynı türden ölçüleri kendi koşularımızdan da çıkardık:
+10 ajan, 3 gün, seed 42–49 (n=8), `logging` ile `cda`, 7 Aralık 2026.
+
+| Ölçü | Yaz | Kış |
+|---|---|---|
+| Bağımlılıktaki azalma | %54.3 ± 3.1 | %24.6 ± 2.3 |
+| Öz yeterlilik (1 − bağımlılık), P2P'siz → P2P'li | 0.54 → 0.79 | 0.42 → 0.57 |
+| Consumer'ların toplam faturasındaki azalma | %23.3 ± 0.8 | %12.5 ± 0.6 |
+| PV üretimi / tüketim | 2.29 | 0.85 |
+
+Özetini okuyabildiğimiz kaynaklar:
+
+| Çalışma | Koşul | Sonuç | Karşılaştırma |
+|---|---|---|---|
+| Long, Wu, Zhou, Jenkins (2018), *Applied Energy* 226:261–276 ([özet](https://ideas.repec.org/a/eee/appene/v226y2018icp261-276.html)) | Konut topluluğu, PV + batarya, optimizasyonla batarya kontrolü; yıllık | Topluluk enerji maliyeti %30 düşük; consumer faturası ~%12.4 düşük | Geleneksel peer-to-grid (P2P'siz) |
+| Dwivedi vd. (2022), [arXiv:2212.02318](https://arxiv.org/abs/2212.02318) | IEEE 123 baralı besleyicide bir mikrogrid, evlerin PV ve depolaması, işbirlikçi oyun kuramı; yıllık | Toplam maliyette %5.81 fayda | Özette belirtilmemiş |
+| Saxena vd. (2019), [arXiv:1907.12370](https://arxiv.org/abs/1907.12370) | Konut topluluğu, çift taraflı açık artırma, blokzincir | Haftalık %6 tasarruf, tepe talepte %46 azalma | Özette belirtilmemiş |
+
+**Değerlendirme:**
+- **Fatura azalması aynı büyüklükte.** Kış consumer faturasındaki %12.5'lik azalma, Long vd.'nin yıllık ~%12.4'üyle aynı mertebede. Yaz %23.3 daha yüksek; yıllık ortalamamız bu ikisinin arasında olur, ama yıllık koşu yapılmadı.
+- **Topluluk maliyeti karşılaştırılamıyor.** Yazın topluluk şebekeye sattığından fazla kazanıyor, yani faturası negatif. Bu durumda "%30 düşük" gibi bir yüzde anlamsız.
+- **Yaz azalması (%54) bulduğumuz diğer rakamların üstünde.** Sebebi büyük olasılıkla Haziran'da PV'nin tüketimin 2.3 katı olması: satılacak fazla bol, kısıtlayan alıcı tarafı. Kışın PV/tüketim 0.85 ve azalma %25.
+- **Bizi iyimser yapan varsayımlar:** Ağ kaybı yok, iletişim kayıpsız, yalnızca 3 günlük pencereler.
+- **Karşılaştırmanın sınırı:** Okuyabildiğimiz özetlerin hiçbiri bizim tanımımızla bir "P2P'siz bağımlılık" rakamı vermiyor. Bu yüzden ana sonucumuz için doğrudan bir literatür aralığı veremiyoruz; aralık yalnızca fatura üzerinden kurulabildi.
+
 ### Kısıtlar
 
 - **Mahsuplaşma aylık, model 15 dakikalık.** Meskende ihtiyaç fazlası aynı ay
@@ -371,8 +416,20 @@ TL'yi değiştirir. Koşul: 7 Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1.
 - **Tip parametreleri hâlâ varsayım** (`night_shift` kayması, `home_office`,
   `ev_owner`, fiyat tipleri); yalnızca `low_usage` bir kaynağa dayanır, o da
   Avrupa verisi.
-- **Gerçek veri koşusu ve Faz 5 performans tablosu kalibrasyondan öncedir**
-  (yukarıda belirtildi); gerçek profil hattı tüketimi 6.6 kWh/gün'e ölçekler.
+- **Batarya payı göreli doluluğa bakar, büyük bataryada bağımlılık artar.**
+  Batarya, açığın "doluluk × açık" kadarını karşılar (`strategy.battery_target`).
+  Çok büyük bir batarya orta dolulukta kalır ve içinde bol enerji varken açığın
+  yalnızca yarısını karşılar. Baseline bağımlılığı (`logging`, 10 ajan, 3 gün,
+  yaz, seed 42–46) kapasiteye göre: 2 kWh %50.4, 5 kWh %45.3, 10 kWh %43.1,
+  13.5 kWh %42.9, 20 kWh %43.2, 30 kWh %44.1, 50 kWh %45.6, 100 kWh %47.7,
+  200 kWh %49.0. Ev bataryası aralığında (5–20 kWh) etkisi küçüktür; 30
+  kWh'nin üstündeki sonuçlar gerçekçi değildir. Kural değiştirilmedi (karar:
+  Erol, 7 Aralık 2026). Model Doğrulama Planı, Aşama 4.
+- **Bataryasız prosumer yok.** Python modelinde her prosumer'a batarya verilir;
+  0 kWh reddedilir. Web sayfası bataryasız prosumer'a izin verir.
+- **Gerçek profil Avustralya hanelerinden gelir.** Hat tüketimi 6.6
+  kWh/gün'e ölçekler ve tarihleri 182 gün kaydırır; gün içi şekil Türk
+  hanesininki değildir. Ana sonuç sentetik (kalibre) profildir.
 
 ## Davranış çeşitliliği
 
@@ -540,11 +597,13 @@ sıralama zayıf bir kanıttır.
 | `cheap_seller` (2) | 5.74 | | `ev_owner` (7) | 6.14 |
 | `opportunist` (1) | 2.30 | | | |
 
-- **Gece satıcısı kâr etmiyor.** Yazın standart evden biraz az tasarruf
-  ediyor; 3 günde sunduğu 112.0 kWh'nin 29.7 kWh'ini yerelde satabildi (iki
-  ev × beş seed toplamı). Fiyattan görünen sebep: penceredeki ~3.04'lük ask,
-  bataryasız standart bir tüketicinin bid'inin (3.24 − 0.25 × 2.04 = 2.73)
-  üstünde kalıyor. Kışın (`trading_share` 0.2, üç atama) 51.3 kWh sunup 4.4
+- **Gece satıcısının akşam stratejisi işlemiyor.** Yazın standart evden biraz
+  az tasarruf ediyor; 3 günde sunduğu 112.0 kWh'nin 29.7 kWh'ini yerelde
+  satabildi (iki ev × beş seed toplamı), ama bunun yalnızca 0.3 kWh'i
+  18:00–23:00 penceresinde; kalanı pencere dışında, gündüz, 1.30–2.22
+  fiyatından. Fiyattan görünen sebep: penceredeki ~3.04'lük ask, bataryasız
+  standart bir tüketicinin bid'inin (3.24 − 0.25 × 2.04 = 2.73) üstünde
+  kalıyor. 30 ajanda da aynı: pencerede 2.9 kWh (aşağıda). Kışın (`trading_share` 0.2, üç atama) 51.3 kWh sunup 4.4
   kWh sattı, tasarrufu 1.14 TL.
 - **Fırsatçı satıcı neredeyse hiç satamıyor:** yaz 65.6 kWh sunup 1.2 kWh,
   kış 19.7 kWh sunup 1.1 kWh sattı. Kalan fazla feed-in fiyatından şebekeye gider.
@@ -557,6 +616,94 @@ kaydından sayıldı (aynı koşul, seed 42–46). Atama yalnızca seed'e bağl�
 olduğu için parantez içi sayılar kalibrasyon öncesiyle aynıdır; tasarruflar
 değişti (öncesi: `home_office` 14.55, `bargain_buyer` 10.20, gece satıcısı
 146.6 kWh sunup 18.9 kWh sattı).
+
+### 30 ajanla kontrol
+
+10 evde oran 0.1 tek bir ev demek ve bazı tipler beş seed boyunca 1–2 kez
+atanıyor. Sonuçların ölçeğe dayanıp dayanmadığını görmek için aynı eksenler 30
+ajanla koşuldu (Model Doğrulama Planı, Aşama 5). Betik değişmedi; ajan sayısı
+koşu anında verildi:
+
+```
+python -c "import sys, experiments.analyze as a; a.AGENTS = 30; sys.exit(a.main(['--seeds','42','43','44','45','46','--sweeps','trading_share','consumption_share','--skip-zmq','--out','results/validation/scale30']))"
+```
+
+**Koşul:** kalibre edilmiş model, 30 ajan (18 prosumer + 12 consumer) ve 10
+ajan (6 + 4), 3 gün, yaz, seed 42–46 (n=5), `cda` (baseline `logging`). 7
+Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1. 130 koşu hatasız.
+
+| Ölçü | 10 ajan | 30 ajan |
+|---|---|---|
+| Azalma, tipler kapalı | %53.7 ± 3.1 | %53.2 ± 2.4 |
+| Azalma, `trading_share` 0.2 / 0.5 | %51.2 ± 5.0 / %51.5 ± 3.1 | %52.2 ± 3.0 / %50.9 ± 2.2 |
+| Azalma, `consumption_share` 0.2 / 0.5 | %53.0 ± 6.5 / %50.9 ± 2.3 | %51.8 ± 2.1 / %51.4 ± 3.3 |
+| Eşleşme oranı / en kötü adım, `trading_share` 0.2 | 1.000 / 0.861 | 0.999 / 0.857 |
+| Eşleşme oranı / en kötü adım, `trading_share` 0.5 | 0.998 / 0.683 | 0.996 / 0.793 |
+
+Tip başına tasarruf (ev başına TL, 3 gün, ilgili oran 0.5; parantez içi beş
+seed boyunca atanan ev sayısı):
+
+| Ticaret tipi | 10 ajan | 30 ajan | | Tüketim tipi | 10 ajan | 30 ajan |
+|---|---|---|---|---|---|---|
+| `standard` | 9.07 (25) | 11.77 (75) | | `standard` | 9.30 (25) | 10.30 (75) |
+| `bargain_buyer` | 12.40 (10) | 12.86 (18) | | `home_office` | 19.56 (8) | 14.13 (21) |
+| `night_seller` | 8.70 (2) | **18.44** (11) | | `low_usage` | 7.94 (5) | **13.67** (21) |
+| `eager_buyer` | 6.39 (10) | 7.57 (24) | | `night_shift` | 8.57 (5) | 7.85 (22) |
+| `cheap_seller` | 5.74 (2) | 5.66 (9) | | `ev_owner` | 6.14 (7) | 6.42 (11) |
+| `opportunist` | 2.30 (1) | 1.24 (13) | | | | |
+
+Ne gösteriyor:
+
+- **Ana sonuç ölçekten bağımsız.** Azalma 30 ajanda da %53 civarında. Çeşitlilik
+  azalmayı yine artırmıyor; en kötü adım 0.5 eşiğinin üstünde kalıyor, oran 0.5'te
+  30 ajanda daha yüksek (0.793).
+- **10 ajandaki tip sıralaması güvenilir değil.** Az atanan tiplerde sıralama
+  değişti: `night_seller` (2 → 11 ev) standart evin altından en çok kazanan
+  ticaret tipine çıktı; `low_usage` da standart evin üstüne çıktı. Değişmeyenler:
+  `opportunist` en az kazanıyor (30 ajanda 648.4 kWh sunup 8.0 kWh sattı),
+  `home_office` standart evin üstünde, `ev_owner` ve `night_shift` altında.
+- **Gece satıcısının kazancı akşam stratejisinden gelmiyor.** 30 ajanda 721.5
+  kWh sunup 265.7 kWh sattı; bunun 2.9 kWh'i pencerede (3.08–3.14), kalanı pencere
+  dışında 1.30–2.24 fiyatından. Daha yüksek tasarrufun pencere dışındaki hangi
+  davranıştan geldiği ölçülmedi.
+
+Tip bazlı satış hacimleri KPI değildir; `cda` koşusunun emir ve işlem kaydından
+sayıldı (aynı koşul).
+
+**Not: düşük tüketimli ev neden standart evden çok kazanıyor?**
+
+Tablodaki sayı evin faturası değil, **P2P'nin eve getirdiği kazançtır**: aynı
+evin P2P'siz faturası eksi P2P'li faturası. Düşük tüketimli bir ev elbette daha
+az fatura öder; soru, komşularla takasın ona ne kadar kazandırdığıdır.
+
+Bir ev iki yoldan kazanır:
+
+- **Satarak:** Güneş paneli olan ev (prosumer) fazlasını şebekeye 1.20 TL'ye
+  vermek yerine komşuya daha yüksek bir fiyata satar.
+- **Alarak:** Ev, şebekeden 3.24 TL'ye almak yerine komşudan daha ucuza alır.
+
+Düşük tüketimli ev kendisi az tükettiği için, panel sahibiyse elinde satacak
+daha çok fazla kalır. Bu yüzden kazancı prosumer tarafında büyür. Panel sahibi
+değilse daha az alır ve daha az kazanır. Ölçüm (30 ajan, `consumption_share`
+0.5, yaz, 3 gün, seed 42–46, ev başına TL):
+
+| Tip | Prosumer | Consumer | Hepsi |
+|---|---|---|---|
+| `standard` | 6.33 (46 ev; 3 günde 54.3 kWh fazla) | 16.58 (29 ev) | 10.30 (%61'i prosumer) |
+| `low_usage` | 13.96 (15 ev; 3 günde 61.4 kWh fazla) | 9.72 (6 ev) | 12.75 (%71'i prosumer) |
+
+- Düşük tüketimli **consumer** standart consumer'dan az kazanıyor (9.72'ye karşı
+  16.58): daha az alıyor, komşudan ucuza alacağı enerji de az.
+- Düşük tüketimli **prosumer** standart prosumer'ın iki katından fazla kazanıyor
+  (13.96'ya karşı 6.33). Ortalamayı yukarı çeken bu.
+- Henüz açıklanmayan kısım: fazlası yalnızca %13 büyük, kazancı iki katı. Muhtemel
+  sebep fazlasının daha büyük kısmını komşuya satabilmesi ve gece daha az alması;
+  bu iki şey ayrıca ölçülmedi.
+- 10 ajanda düşük tüketimli prosumer yalnızca 2 ev (7.24'e karşı standart 8.05);
+  ayrım yapmaya yetmez.
+- "Hepsi" sütunu bütün evlerin ortalamasıdır (12.75). Yukarıdaki tablodaki 13.67
+  önce her seed'in tip ortalamasını, sonra seed'lerin ortalamasını alır; sıralama
+  aynı, rakam biraz farklı.
 
 ### Bulgular ve plandan sapmalar
 
@@ -891,6 +1038,9 @@ SoC değil.
   (çift uygulamayı yakalar), Mesa-SimPy saat kontrolü; üç backend'de
 - `test_timeseries.py` — CSV okuma, i mod k eşleme, başa sarma, hatalı veri, iki kaynakla enerji korunumu
 - `test_real_data.py` — sahte Ausgrid/PVGIS dosyalarıyla dönüşüm (30→15 dk enerji korunur, ölçek, mevsim kaydırma)
+- Uç durumlar (`test_model.py`): güneş yokken yerel ticaret 0 ve bağımlılık
+  baseline'a eşit; bant 0'da enerji aynı, tasarruf 0; yalnızca consumer'lı
+  toplulukta ticaret 0; 0 kWh batarya reddedilir
 - Kalibrasyon (`test_profiles.py`, `test_model.py`, `test_analyze.py`): EPİAŞ tablosu (12 × 24, ay toplamı 1)
   ve `validate.py`'nin ürettiği metinle aynılığı; günlük enerji her ay ve kaymada 6.89; etkinlikler günün
   enerjisini korur, ortalaması eğridir, çağrı sırasına ve ortak `model.rng`'ye bağlı değildir; ev başına

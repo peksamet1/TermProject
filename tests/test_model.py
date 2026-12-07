@@ -530,3 +530,57 @@ def test_saved_analysis_lists_every_sweep_plot(panel):
     from experiments.analyze import SWEEPS
 
     assert {name for name, _ in panel._SENSITIVITY} == {f"sensitivity_{sweep}.png" for sweep in SWEEPS}
+
+
+# --- Edge cases with a known real-world answer (Model Doğrulama Planı, Aşama 4)
+
+
+def _edge_run(backend: str, **settings) -> dict:
+    from microgrid.metrics import run_kpis
+
+    config = SimulationConfig(num_days=1, start_day_of_year=172, seed=42, market_backend=backend)
+    for name, value in settings.items():
+        setattr(config, name, value)
+    with MicrogridModel(config=config) as model:
+        model.run()
+        return run_kpis(model)
+
+
+def test_without_sun_there_is_nothing_to_trade():
+    """PV 0: no seller, so no local trade, and P2P leaves the dependence
+    exactly where the baseline has it."""
+    baseline, p2p = _edge_run("logging", pv_peak_kw=0.0), _edge_run("cda", pv_peak_kw=0.0)
+    assert p2p["generation_kwh"] == 0.0
+    assert p2p["local_traded_kwh"] == 0.0 and p2p["trades"] == 0
+    assert p2p["grid_dependence"] == pytest.approx(baseline["grid_dependence"])
+    assert p2p["community_cost_tl"] == pytest.approx(baseline["community_cost_tl"])
+
+
+def test_a_zero_band_moves_energy_but_no_money():
+    """Retail = feed-in: every order is priced at 1.20, the books still cross,
+    so the energy is what it is at the default tariff, but nobody saves."""
+    from microgrid.config import TariffConfig
+
+    flat = TariffConfig(feed_in_tl_per_kwh=1.20, retail_tl_per_kwh=1.20)
+    baseline, p2p = _edge_run("logging", tariff=flat), _edge_run("cda", tariff=flat)
+    default = _edge_run("cda")
+    assert p2p["local_traded_kwh"] > 0
+    assert p2p["local_traded_kwh"] == pytest.approx(default["local_traded_kwh"], rel=1e-9)
+    assert p2p["grid_dependence"] == pytest.approx(default["grid_dependence"], rel=1e-9)
+    assert baseline["community_cost_tl"] - p2p["community_cost_tl"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_community_of_consumers_cannot_trade():
+    """No prosumer: no seller, no trade, every kWh comes from the grid."""
+    p2p = _edge_run("cda", num_prosumers=0, num_consumers=10)
+    assert p2p["local_traded_kwh"] == 0.0 and p2p["trades"] == 0
+    assert p2p["grid_dependence"] == pytest.approx(1.0)
+
+
+def test_a_prosumer_cannot_have_a_zero_battery():
+    """Every prosumer gets a battery; 0 kWh is refused when the model is
+    built, so "no battery" is not a scenario of the Python model."""
+    from microgrid.config import BatteryConfig
+
+    with pytest.raises(ValueError, match="capacity_kwh must be positive"):
+        MicrogridModel(config=SimulationConfig(battery=BatteryConfig(capacity_kwh=0.0)))

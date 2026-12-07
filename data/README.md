@@ -21,8 +21,8 @@ timestamp,household_id,pv_kw,load_kw
 - Sayfa: https://www.ausgrid.com.au/Industry/Our-Research/Data-to-share/Solar-home-electricity-data
 - İndir: "Solar home half-hour data - 1 July 2012 to 30 June 2013" (zip).
 - Zip'i aç, içindeki CSV'yi `data/raw/ausgrid/` içine koy.
-- Lisans: CC BY 4.0 (raporda kaynak gösterilmeli).
-- Sayfa dosyayı artık vermezse aynı CC BY 4.0 arşivin kopyası:
+- Lisans: CC BY 3.0 Australia (arşivin README'sine göre; raporda kaynak gösterilmeli).
+- Sayfa dosyayı artık vermezse aynı arşivin kopyası:
   https://pierreh.eu/downloads/Ausgrid_solar_home_data.zip
   İçindeki `Solar home 2012-2013.csv` bu hattın girdisidir.
 - Biçim: başta bir başlık satırı, sonra `Customer, Generator Capacity, Postcode,

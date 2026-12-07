@@ -142,7 +142,7 @@ Bu tasarım 8 Ekim 2026'da atılıp kullanılacak prototiplerle denendi; o proto
 - Prototipin "N = 10'da \~5 ms, N = 50'de \~150 ms" adım süresi rakamları ölçülenden yüksek. Sebebi bilinmiyor: prototip ve onun ölçüm tanımı repoda yok. Ölçülen rakam esas alınır.
 - RTT 5 turun hepsini kapsar; ilk turda bağlantı kurulumu da var, bu yüzden tek turluk bir ölçüm daha yüksek çıkar: N = 50'de yalnız ilk tur RTT p95 525 ms, tur süresi 692 ms. 5 turluk 472 ms'lik p95 de varsayılan 1 sn'lik istek zaman aşımının yarısına yakın; Faz 4'te handler gerçek doğrulama yaptığında yeniden ölçülmeli.
 - REQ havuzu (4.3): istek başına REQ ile N = 50'de bir tur 901 ms (p50) sürdü ve her istek bir tcp bağlantısını TIME_WAIT'te bıraktı; havuzla aynı tur 283 ms, ağ açıkken TIME_WAIT 0.
-- Kopyaların süreç içi CDA ile aynı işlemleri ürettiği iddiası Faz 4'te yeniden üretildi: kayıpsız bir koşuda `cda_zmq` ile `cda` aynı işlem listesini ve aynı ajan bakiyelerini veriyor (`tests/test_zmq_market.py`). Gerçek doğrulama yapan handler ile onay RTT p95'i 10 ajanda 1.7 ms (tcp), 50 ajanda 3.3 ms (inproc); ölçümler README'deki Faz 4 bölümünde. SimPy katmanına ait iddia (3 günlük koşuda senkron, SoC hiçbir dakikada sınır dışında değil) Faz 5'te yeniden üretildi: `experiments/perf_scale.py` ile 10, 30 ve 50 ajanda, üç backend'de 3 günlük koşularda kısıt ihlali 0, `SyncError` yok, adım başına enerji dengesi hatası ≤ 7e-15 kWh. Adım süreleri ve P2P'nin baseline'a göre faydası (şebeke bağımlılığında %35-38 azalma; kalibrasyondan önceki modelle, Faz 6'da doluluk payından ve Aralık 2026 kalibrasyonundan önce) README'deki "Performans testleri" bölümünde.
+- Kopyaların süreç içi CDA ile aynı işlemleri ürettiği iddiası Faz 4'te yeniden üretildi: kayıpsız bir koşuda `cda_zmq` ile `cda` aynı işlem listesini ve aynı ajan bakiyelerini veriyor (`tests/test_zmq_market.py`). Gerçek doğrulama yapan handler ile onay RTT p95'i 10 ajanda 1.7 ms (tcp), 50 ajanda 3.3 ms (inproc); ölçümler README'deki Faz 4 bölümünde. SimPy katmanına ait iddia (3 günlük koşuda senkron, SoC hiçbir dakikada sınır dışında değil) Faz 5'te yeniden üretildi: `experiments/perf_scale.py` ile 10, 30 ve 50 ajanda, üç backend'de 3 günlük koşularda kısıt ihlali 0, `SyncError` yok, adım başına enerji dengesi hatası ≤ 7e-15 kWh. Tablo 7 Aralık 2026'da kalibre edilmiş modelle yeniden koşuldu (seed 42, 3 gün, yaz, Apple M3): kısıt ihlali yine 0, denge hatası ≤ 5.3e-15 kWh, `cda_zmq` = `cda`; şebeke bağımlılığında %54-58 azalma, 50 ajanda adım p95'i 63 ms. Kalibrasyondan önceki ölçüm %35-38 azalma vermişti. Ayrıntılar README'deki "Performans testleri" bölümünde.
 
 ## 5. Veri modelleri ve mesaj formatları
 
@@ -221,7 +221,7 @@ requirements.txt
 | Görselleştirme | Matplotlib, Plotly | ikisi de `requirements.txt`'te |
 | Sürüm kontrolü | Git, GitHub | `peksamet1/TermProject` |
 | Dokümantasyon | Google Drive, Google Docs |  |
-| Test | pytest | 461 test + 6 yavaş test (`pytest -m slow`); 7 Aralık 2026, `calibration` dalı, Python 3.13.1. `tests/test_web.py` ayrıca Node ister (v24.7.0 ile koşuldu) |
+| Test | pytest | 465 test + 6 yavaş test (`pytest -m slow`); 7 Aralık 2026, `edge-cases` dalı, Python 3.13.1. `tests/test_web.py` ayrıca Node ister (v24.7.0 ile koşuldu) |
 
 ## 8. Başarı metrikleri
 
