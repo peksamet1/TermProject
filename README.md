@@ -491,7 +491,7 @@ kendi farkının (seviye, kayma, etkinlikler) üstüne uygulanır.
 | `cheap_seller` | Prosumer | Satış marjı 0.05 → ask ~1.30, doluluktan bağımsız |
 | `eager_buyer` | Herkes | Alış marjı 0 → bid 3.24, doluluktan bağımsız |
 | `bargain_buyer` | Herkes | Alış marjı 0.9 → bid ~1.40, doluluktan bağımsız |
-| `night_seller` | Bataryalı prosumer | 18:00–23:00 penceresinde depodan satar, ask ~3.04, yedek doluluk 0.30 |
+| `night_seller` | Bataryalı prosumer | 20:00–00:00 penceresinde depodan satar, ask ~2.63, yedek doluluk 0.30 |
 
 Doluluktan bağımsız fiyat (`soc_pricing=False`) yalnızca fiyatı sabitler;
 bataryanın fazladan ve açıktan aldığı pay standart evdeki gibi kalır.
@@ -511,7 +511,7 @@ Tek yerde toplu varsayımlar tablosu:
 | Seviye CV 0.3, kayma ±1 saat | Bütün evler (`HomeSpreadConfig`) | Varsayım; duyarlılık Faz 6'da |
 | Günde 4 etkinlik, enerjinin %30'u | Bütün evler (`HomeSpreadConfig`) | OPSD tek ev tepe/ortalamasına ayarlandı; duyarlılık Faz 6'da |
 | Marj 0.9 / 0.05 (satış), 0 / 0.9 (alış) | Fiyat tipleri | Varsayım |
-| 18:00–23:00, ask marjı 0.9, yedek 0.30 | `night_seller` | Varsayım |
+| 20:00–00:00, ask marjı 0.7, yedek 0.30 | `night_seller` | Varsayım, gerekçeli: pencere haziran gün batımından sonra ve EPİAŞ yaz akşam tepesinde (21:00); ask bataryasız tüketicinin bid'inin (2.73) altında. Yedek varsayım |
 | Aykırı tipler arasında eşit ağırlık | `*_weights` | Varsayım |
 
 ### Eşleşme oranı
@@ -537,20 +537,20 @@ Grafikler `sensitivity_trading_share.png`, `sensitivity_consumption_share.png`,
 **Koşul:** sentetik profil (kalibre edilmiş model), 10 ajan (6 prosumer, 4
 tüketici), 3 gün, yaz (gün 172) ve `trading_share` 0.2 için kış (gün 355),
 seed 42–46 (n=5), ortalama ± örneklem sapması, `cda` (baseline `logging`).
-macOS 26.6.2 arm64, Python 3.13.1, 7 Aralık 2026, `calibration` dalı
-(0c55e89). Tam analiz 417 koşu hatasız; kısıt ihlali 0, en büyük enerji
-dengesi hatası 8.9e-16 kWh; `cda_zmq` kontrollerinin hepsi `cda` ile aynı
+macOS 27.2.1 arm64, Python 3.13.1, 7 Aralık 2026, `night-seller` dalı
+(gece satıcısının yeni penceresi ve fiyatıyla). Tam analiz 417 koşu hatasız;
+kısıt ihlali 0, en büyük enerji dengesi hatası 1.8e-15 kWh; `cda_zmq` kontrollerinin hepsi `cda` ile aynı
 işlemleri ve faturayı verdi, mesaj kaybı 0. Varsayılan nokta (oranlar 0, marj
 0.25) yukarıdaki Faz 6 duyarlılık tablosuyla aynı: %53.7 ± 3.1.
 
 | Eksen | Değer | Bağımlılık baseline → P2P | Azalma | Eşleşme oranı | En kötü adım |
 |---|---|---|---|---|---|
 | `trading_share` | 0 | %43.1 → %19.9 | %53.7 ± 3.1 | 1.000 | 1.000 |
-| | 0.1 | %43.6 → %20.5 | %52.7 ± 2.2 | 1.000 | 1.000 |
-| | 0.2 | %44.8 → %21.8 | %51.2 ± 5.0 | 1.000 | 0.861 |
-| | 0.2 (kış) | %56.9 → %44.0 | %22.7 ± 3.6 | 0.998 ± 0.003 | 0.782 |
-| | 0.3 | %44.1 → %21.1 | %52.2 ± 4.7 | 0.998 ± 0.002 | 0.608 |
-| | 0.5 | %44.1 → %21.4 | %51.5 ± 3.1 | 0.998 ± 0.001 | 0.683 |
+| | 0.1 | %43.5 → %20.0 | %53.7 ± 3.9 | 1.000 | 1.000 |
+| | 0.2 | %44.3 → %20.2 | %54.3 ± 3.6 | 0.999 ± 0.001 | 0.747 |
+| | 0.2 (kış) | %56.2 → %41.8 | %25.6 ± 2.2 | 0.998 ± 0.002 | 0.782 |
+| | 0.3 | %43.9 → %20.2 | %53.9 ± 3.0 | 0.998 ± 0.003 | 0.605 |
+| | 0.5 | %44.0 → %20.5 | %53.2 ± 3.7 | 0.999 ± 0.001 | 0.683 |
 | `consumption_share` | 0.1 | %43.1 → %19.7 | %54.1 ± 3.2 | 1.000 | 1.000 |
 | | 0.2 | %44.3 → %20.8 | %53.0 ± 6.5 | 1.000 | 1.000 |
 | | 0.3 | %45.4 → %21.9 | %51.6 ± 2.5 | 1.000 | 1.000 |
@@ -560,7 +560,11 @@ işlemleri ve faturayı verdi, mesaj kaybı 0. Varsayılan nokta (oranlar 0, mar
 | | 1.0 | %43.1 → %43.1 | %0.2 ± 0.1 | 1.000 | 1.000 |
 
 Kalibrasyondan önceki aynı tablo (5 Aralık 2026, `behaviors` dalı) varsayılan
-noktada %47.2 veriyordu; eksenler boyunca eğilim aynı kaldı.
+noktada %47.2 veriyordu; eksenler boyunca eğilim aynı kaldı. Gece satıcısının
+ilk tasarımıyla (18:00–23:00, ask ~3.04; `calibration` dalı, 0c55e89)
+`trading_share` satırları 0.1 / 0.2 / 0.3 / 0.5 için %52.7 / %51.2 / %52.2 /
+%51.5, kış %22.7 idi; tüketim ve marj satırları değişmedi (gece satıcısı yalnızca
+ticaret ekseninde).
 
 "En kötü adım", beş seed'in bütün adımları içindeki en düşük oran.
 Tüketim tipleri baseline bağımlılığını da değiştirir (ev ne kadar ve ne
@@ -576,11 +580,12 @@ Ne gösteriyor:
   eşleştirme verimi değil, uyumlu hacmin kendisi.
 - **Ticaret tipleri karışınca CDA'nın sıralı eşleştirmesi görünür hale geliyor.**
   Emirler geldikçe eşleştiği için bazı adımlarda uyumlu hacmin bir kısmı
-  kaçar: `trading_share` 0.3'te en kötü adım 0.608. Bu koşullarda bütün
+  kaçar: `trading_share` 0.3'te en kötü adım 0.605. Bu koşullarda bütün
   adımlar kriter 3'ün 0.5 eşiğinin üstünde.
-- **Çeşitlilik bağımlılık azalmasını artırmadı.** `trading_share` 0 → 0.5'te
-  %53.7 → %51.5, `consumption_share` 0 → 0.5'te %53.7 → %50.9; farklar
-  yaklaşık bir sapma, beş seed'le kesin bir eğilim söylenemez.
+- **Çeşitlilik 10 ajanda bağımlılık azalmasını değiştirmedi.** `trading_share`
+  0 → 0.5'te %53.7 → %53.2, `consumption_share` 0 → 0.5'te %53.7 → %50.9;
+  farklar bir sapmanın içinde, beş seed'le kesin bir eğilim söylenemez. 30
+  ajanda ticaret tipleri azalmayı bir sapma kadar artırıyor (aşağıda).
 
 Tip bazlı tasarruf (ev başına, 3 gün, baseline'a göre; yaz, ilgili oran 0.5).
 Tipler arasında mutlak fatura değil tasarruf karşılaştırılır, çünkü fatura
@@ -590,22 +595,39 @@ sıralama zayıf bir kanıttır.
 
 | Ticaret tipi | Tasarruf (TL) | | Tüketim tipi | Tasarruf (TL) |
 |---|---|---|---|---|
-| `bargain_buyer` (10) | 12.40 | | `home_office` (8) | 19.56 |
-| `standard` (25) | 9.07 | | `standard` (25) | 9.30 |
-| `night_seller` (2) | 8.70 | | `night_shift` (5) | 8.57 |
+| `night_seller` (2) | 14.95 | | `home_office` (8) | 19.56 |
+| `bargain_buyer` (10) | 12.37 | | `standard` (25) | 9.30 |
+| `standard` (25) | 9.18 | | `night_shift` (5) | 8.57 |
 | `eager_buyer` (10) | 6.39 | | `low_usage` (5) | 7.94 |
 | `cheap_seller` (2) | 5.74 | | `ev_owner` (7) | 6.14 |
-| `opportunist` (1) | 2.30 | | | |
+| `opportunist` (1) | 2.19 | | | |
 
-- **Gece satıcısının akşam stratejisi işlemiyor.** Yazın standart evden biraz
-  az tasarruf ediyor; 3 günde sunduğu 112.0 kWh'nin 29.7 kWh'ini yerelde
-  satabildi (iki ev × beş seed toplamı), ama bunun yalnızca 0.3 kWh'i
-  18:00–23:00 penceresinde; kalanı pencere dışında, gündüz, 1.30–2.22
-  fiyatından. Fiyattan görünen sebep: penceredeki ~3.04'lük ask, bataryasız
-  standart bir tüketicinin bid'inin (3.24 − 0.25 × 2.04 = 2.73) üstünde
-  kalıyor. 30 ajanda da aynı: pencerede 2.9 kWh (aşağıda). Kışın (`trading_share` 0.2, üç atama) 51.3 kWh sunup 4.4
-  kWh sattı, tasarrufu 1.14 TL.
-- **Fırsatçı satıcı neredeyse hiç satamıyor:** yaz 65.6 kWh sunup 1.2 kWh,
+- **Gece satıcısının akşam stratejisi işliyor.** Yazın standart evden fazla
+  tasarruf ediyor (14.95'e karşı 9.18 TL); 3 günde sunduğu 110.8 kWh'nin 40.3
+  kWh'ini yerelde sattı (iki ev × beş seed toplamı), bunun 7.4 kWh'i 20:00–00:00
+  penceresinde 2.68–2.93 fiyatından, kalanı pencere dışında 1.30–2.22'den.
+  Kışın (`trading_share` 0.2, üç atama) 44.7 kWh sunup 19.7 kWh sattı, 15.2
+  kWh'i pencerede; tasarrufu 8.86 TL (standart 5.95).
+- **İlk tasarım satamıyordu; sebebi fiyat ve zamanlamaydı.** Gece satıcısı
+  önce 18:00–23:00 penceresinde ~3.04'ten (marj 0.9) satıyordu. İkisi de
+  varsayımdı (Model Doğrulama Planı, Aşama 2). Sonuç: yazın 112.0 kWh sunup
+  29.7 kWh sattı, yalnızca 0.3 kWh'i pencerede; tasarruf 8.70 TL. Kışın 51.3
+  kWh sunup 4.4 kWh sattı, pencerede 0; tasarruf 1.14 TL. İki sebep ölçüldü
+  (deneme betiği, `config.py` değişmeden, aynı koşul):
+  - *Fiyat:* ~3.04'lük ask, bataryasız tüketicinin bid'inin (3.24 − 0.25 ×
+    2.04 = 2.73) üstünde. Marj tek başına 0.7'ye inince kışın pencerede 15.5
+    kWh sattı, yazın yalnızca 0.9.
+  - *Zamanlama:* Yazın batarya 18:00–20:00 arasında boşalıyordu (33.7 + 8.7
+    kWh sunuldu); güneş henüz batmamıştı ve daha ucuz satıcılar kitaptaydı. 20:00
+    sonrası saatte ~20 kWh alış emri vardı, satıcı yoktu. Pencere tek başına
+    20:00–00:00'a kayınca (marj 0.9) yazın 0.6 kWh sattı.
+
+  İkisi birlikte değişince strateji iki mevsimde de işledi. Yeni değerler
+  sonuca göre değil gerekçeyle seçildi (haziran gün batımı, EPİAŞ yaz akşam
+  tepesi 21:00, tüketicinin bid'i); 30 ajanda 21:00–01:00 biraz daha iyi
+  sonuç verdi ama seçilmedi. İlk tasarımın sonucu da bir bulgudur: pahalı ve
+  erken satan ev, CDA'nın fiyat önceliğinde dışarıda kalır.
+- **Fırsatçı satıcı neredeyse hiç satamıyor:** yaz 65.6 kWh sunup 1.1 kWh,
   kış 19.7 kWh sunup 1.1 kWh sattı. Kalan fazla feed-in fiyatından şebekeye gider.
 - **Gündüz yükü olan ev en çok kazanıyor (`home_office`).** Olası sebep,
   ölçülmedi: mesai yükü yaz güneşiyle çakışıyor, ev o saatlerde komşu
@@ -615,7 +637,7 @@ Tip bazlı satış hacimleri KPI değildir; `cda` koşusunun emir ve işlem
 kaydından sayıldı (aynı koşul, seed 42–46). Atama yalnızca seed'e bağlı
 olduğu için parantez içi sayılar kalibrasyon öncesiyle aynıdır; tasarruflar
 değişti (öncesi: `home_office` 14.55, `bargain_buyer` 10.20, gece satıcısı
-146.6 kWh sunup 18.9 kWh sattı).
+ilk tasarımıyla 146.6 kWh sunup 18.9 kWh sattı).
 
 ### 30 ajanla kontrol
 
@@ -635,37 +657,44 @@ Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1. 130 koşu hatasız.
 | Ölçü | 10 ajan | 30 ajan |
 |---|---|---|
 | Azalma, tipler kapalı | %53.7 ± 3.1 | %53.2 ± 2.4 |
-| Azalma, `trading_share` 0.2 / 0.5 | %51.2 ± 5.0 / %51.5 ± 3.1 | %52.2 ± 3.0 / %50.9 ± 2.2 |
+| Azalma, `trading_share` 0.2 / 0.5 | %54.3 ± 3.6 / %53.2 ± 3.7 | %54.3 ± 1.8 / %55.7 ± 1.8 |
 | Azalma, `consumption_share` 0.2 / 0.5 | %53.0 ± 6.5 / %50.9 ± 2.3 | %51.8 ± 2.1 / %51.4 ± 3.3 |
-| Eşleşme oranı / en kötü adım, `trading_share` 0.2 | 1.000 / 0.861 | 0.999 / 0.857 |
-| Eşleşme oranı / en kötü adım, `trading_share` 0.5 | 0.998 / 0.683 | 0.996 / 0.793 |
+| Eşleşme oranı / en kötü adım, `trading_share` 0.2 | 0.999 / 0.747 | 0.999 / 0.857 |
+| Eşleşme oranı / en kötü adım, `trading_share` 0.5 | 0.999 / 0.683 | 0.997 / 0.819 |
 
 Tip başına tasarruf (ev başına TL, 3 gün, ilgili oran 0.5; parantez içi beş
 seed boyunca atanan ev sayısı):
 
 | Ticaret tipi | 10 ajan | 30 ajan | | Tüketim tipi | 10 ajan | 30 ajan |
 |---|---|---|---|---|---|---|
-| `standard` | 9.07 (25) | 11.77 (75) | | `standard` | 9.30 (25) | 10.30 (75) |
-| `bargain_buyer` | 12.40 (10) | 12.86 (18) | | `home_office` | 19.56 (8) | 14.13 (21) |
-| `night_seller` | 8.70 (2) | **18.44** (11) | | `low_usage` | 7.94 (5) | **13.67** (21) |
-| `eager_buyer` | 6.39 (10) | 7.57 (24) | | `night_shift` | 8.57 (5) | 7.85 (22) |
-| `cheap_seller` | 5.74 (2) | 5.66 (9) | | `ev_owner` | 6.14 (7) | 6.42 (11) |
-| `opportunist` | 2.30 (1) | 1.24 (13) | | | | |
+| `standard` | 9.18 (25) | 11.95 (75) | | `standard` | 9.30 (25) | 10.30 (75) |
+| `bargain_buyer` | 12.37 (10) | 12.92 (18) | | `home_office` | 19.56 (8) | 14.13 (21) |
+| `night_seller` | 14.95 (2) | **29.38** (11) | | `low_usage` | 7.94 (5) | **13.67** (21) |
+| `eager_buyer` | 6.39 (10) | 7.77 (24) | | `night_shift` | 8.57 (5) | 7.85 (22) |
+| `cheap_seller` | 5.74 (2) | 5.41 (9) | | `ev_owner` | 6.14 (7) | 6.42 (11) |
+| `opportunist` | 2.19 (1) | 1.19 (13) | | | | |
+
+Tüketim sütunları ve 30 ajanda tipler kapalı satırı gece satıcısı değişikliğinden
+etkilenmez; ticaret sütunları ve `trading_share` satırları yeni pencere ve
+fiyatla yeniden koşuldu (`night-seller` dalı).
 
 Ne gösteriyor:
 
-- **Ana sonuç ölçekten bağımsız.** Azalma 30 ajanda da %53 civarında. Çeşitlilik
-  azalmayı yine artırmıyor; en kötü adım 0.5 eşiğinin üstünde kalıyor, oran 0.5'te
-  30 ajanda daha yüksek (0.793).
+- **Ana sonuç ölçekten bağımsız.** Tipler kapalıyken azalma 30 ajanda da %53
+  civarında; en kötü adım 0.5 eşiğinin üstünde kalıyor. Tüketim tipleri azalmayı
+  artırmıyor. Ticaret tipleri 30 ajanda azalmayı bir sapma kadar artırıyor
+  (%53.2 → %55.7, oran 0.5): gece satıcısı akşam talebini yerelde karşılıyor.
+  Beş seed'le bu fark kesin değil; ilk tasarımda aynı satır %50.9'du.
 - **10 ajandaki tip sıralaması güvenilir değil.** Az atanan tiplerde sıralama
-  değişti: `night_seller` (2 → 11 ev) standart evin altından en çok kazanan
-  ticaret tipine çıktı; `low_usage` da standart evin üstüne çıktı. Değişmeyenler:
-  `opportunist` en az kazanıyor (30 ajanda 648.4 kWh sunup 8.0 kWh sattı),
-  `home_office` standart evin üstünde, `ev_owner` ve `night_shift` altında.
-- **Gece satıcısının kazancı akşam stratejisinden gelmiyor.** 30 ajanda 721.5
-  kWh sunup 265.7 kWh sattı; bunun 2.9 kWh'i pencerede (3.08–3.14), kalanı pencere
-  dışında 1.30–2.24 fiyatından. Daha yüksek tasarrufun pencere dışındaki hangi
-  davranıştan geldiği ölçülmedi.
+  değişti: `low_usage` 30 ajanda standart evin üstüne çıktı. Değişmeyenler:
+  `night_seller` iki ölçekte de en çok kazanan ticaret tipi, `opportunist` en
+  az kazanıyor (30 ajanda 648.4 kWh sunup 7.3 kWh sattı), `home_office`
+  standart evin üstünde, `ev_owner` ve `night_shift` altında.
+- **Gece satıcısının kazancı artık akşam satışından da geliyor.** 30 ajanda
+  709.2 kWh sunup 360.4 kWh sattı; bunun 65.1 kWh'i pencerede (2.68–2.93),
+  kalanı pencere dışında 1.30–2.24'ten. İlk tasarımda pencerede 2.9 kWh satmış,
+  tasarrufu yine de en yüksek tip olmuştu (18.44 TL); o fark pencere dışındaki
+  davranıştan geliyordu ve sebebi ayrıca ölçülmedi.
 
 Tip bazlı satış hacimleri KPI değildir; `cda` koşusunun emir ve işlem kaydından
 sayıldı (aynı koşul).

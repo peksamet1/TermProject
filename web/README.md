@@ -109,3 +109,7 @@ Sayfa Python modelini çağırmaz. `microgrid/`'in kurallarını JavaScript'te y
 - **Tüketim:** EPİAŞ İstanbul mesken eğrisi × 6.89 kWh/gün; ev başına lognormal seviye (CV 0.3, Veri sekmesindeki "Tüketim ölçeği"), ±1 saat kayma ve günde 4 bir saatlik etkinlik. `night_shift` 9 saat kayma, `low_usage` ×0.65.
 - **Tarife:** Varsayılan perakende 3.24. Perakende kaydırıcısının adımı 0.01 (0.1 adımla 3.24 seçilemiyordu). Tarayıcıda kaydedilmiş senaryolar kendi tarifelerini korur.
 - Gerekçeler ve kaynaklar: ana README, "Kalibrasyon". Yukarıdaki süre ölçümü (5 Aralık) kalibrasyondan önce alındı.
+
+## Değişiklik notu (7 Aralık 2026, `night-seller` dalı)
+
+- **Gece satıcısı:** Pencere 18:00–23:00 yerine 20:00–00:00, ask marjı 0.9 yerine 0.7 (~2.63 TL). Python ile aynı değerler; gerekçe ana README, "Davranış çeşitliliği".

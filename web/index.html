@@ -697,7 +697,7 @@ const TRADING_TYPES = {
   cheap_seller: tradingBehavior({ sell_margin: 0.05, soc_pricing: false }),
   eager_buyer: tradingBehavior({ buy_margin: 0, soc_pricing: false }),
   bargain_buyer: tradingBehavior({ buy_margin: 0.9, soc_pricing: false }),
-  night_seller: tradingBehavior({ window_start_hour: 18, window_end_hour: 23, window_sell_margin: 0.9, reserve_soc: 0.3 }),
+  night_seller: tradingBehavior({ window_start_hour: 20, window_end_hour: 0, window_sell_margin: 0.7, reserve_soc: 0.3 }),
 };
 // A seller type needs PV; the night seller sells from storage, so PV and a battery.
 const SELLER_TRADING_TYPES = ["opportunist", "cheap_seller"];
