@@ -574,7 +574,7 @@ def write_evidence(rows: list[dict], summary: list[dict], path: Path, profiles: 
         "Windows'ta 50 düğüm tcp el sıkışması zaman aşımına düşer. Bu deney 10 ajan kullanır; "
         "50 ajan ölçümü `perf_scale` içinde `inproc` ile yapılmıştır.",
         "",
-        "Gerçek profil hattı (`microgrid/profiles/real_data.py`, CC BY 4.0 Ausgrid + PVGIS): "
+        "Gerçek profil hattı (`microgrid/profiles/real_data.py`, Ausgrid (CC BY 3.0 AU) + PVGIS): "
         "yarım saatlik kWh iki eşit 15 dakikaya bölünür; tüketim ortalama ~6.6 kWh/gün olacak "
         "şekilde tek katsayıyla ölçeklenir; tarihler 182 gün kaydırılır (Avustralya kışı, İstanbul yazı); "
         "PV = İstanbul PVGIS kW/kWp × hanenin kWp'si. OPSD ana sonuç değildir.",

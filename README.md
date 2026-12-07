@@ -145,36 +145,37 @@ python -m experiments.perf_scale                        # results/perf_scale.csv
 python -m experiments.perf_scale --profiles data/profiles_istanbul.csv --start 2013-01-15
 ```
 
-Koşul: 3 gün (288 adım, 21 Haziran'dan), seed 42, sentetik profiller, %60
-prosumer / %40 consumer; Linux 6.18 x86_64 (4 çekirdek), Python 3.13.18, Mesa
-3.5.2, SimPy 4.1.2, pyzmq 27.3.0, libzmq 4.3.5; her hücre tek koşu. `cda_zmq`
-30 ajana kadar tcp, üstünde `inproc` kullanır (`--transport auto`): bu makinede
-50 düğüm tcp el sıkışması 5 sn'de bitmedi (bkz. "Bilinen sınırlar"); yalnızca
-adres değişir, protokol aynıdır.
+Koşul: 3 gün (288 adım, 21 Haziran'dan), seed 42, kalibre edilmiş sentetik
+profiller, %60 prosumer / %40 consumer, perakende 3.24 / geri alım 1.20 TL/kWh;
+7 Aralık 2026, `edge-cases` dalı (eb6d016), macOS 27.2.1 arm64 (Apple M3, 8
+çekirdek), Python 3.13.1, Mesa 3.5.4, SimPy 4.1.2, pyzmq 27.3.0, libzmq 4.3.5;
+her hücre tek koşu. `cda_zmq` 30 ajana kadar tcp, üstünde `inproc` kullanır
+(`--transport auto`): Faz 5'teki Linux makinesinde 50 düğüm tcp el sıkışması 5
+sn'de bitmedi (bkz. "Bilinen sınırlar"); yalnızca adres değişir, protokol aynıdır.
 
 **Hız: adım süresi ve aşamalara dağılımı (p50, ms)**
 
 | N | backend | adım p50 / p95 | ajan | piyasa | SimPy | veri toplama |
 |---|---|---|---|---|---|---|
-| 10 | logging | 0.38 / 0.50 | 0.09 | 0.05 | 0.19 | 0.04 |
-| 10 | cda | 0.38 / 0.51 | 0.11 | 0.04 | 0.19 | 0.04 |
-| 10 | cda_zmq (tcp) | 5.32 / 8.65 | 0.91 | 3.65 | 0.24 | 0.07 |
-| 30 | logging | 1.12 / 1.86 | 0.24 | 0.15 | 0.61 | 0.11 |
-| 30 | cda | 1.50 / 2.03 | 0.41 | 0.15 | 0.76 | 0.15 |
-| 30 | cda_zmq (tcp) | 44.26 / 65.06 | 3.22 | 40.16 | 0.75 | 0.15 |
-| 50 | logging | 1.71 / 2.49 | 0.37 | 0.26 | 0.96 | 0.15 |
-| 50 | cda | 1.98 / 2.78 | 0.61 | 0.21 | 0.99 | 0.15 |
-| 50 | cda_zmq (inproc) | 98.00 / 158.80 | 5.78 | 90.19 | 1.15 | 0.20 |
+| 10 | logging | 0.24 / 0.29 | 0.06 | 0.03 | 0.11 | 0.04 |
+| 10 | cda | 0.25 / 0.30 | 0.07 | 0.02 | 0.11 | 0.04 |
+| 10 | cda_zmq (tcp) | 3.06 / 3.69 | 0.42 | 2.47 | 0.11 | 0.04 |
+| 30 | logging | 0.65 / 0.81 | 0.15 | 0.08 | 0.34 | 0.10 |
+| 30 | cda | 0.73 / 0.84 | 0.22 | 0.07 | 0.34 | 0.10 |
+| 30 | cda_zmq (tcp) | 24.53 / 28.49 | 1.51 | 22.55 | 0.35 | 0.11 |
+| 50 | logging | 1.09 / 1.32 | 0.25 | 0.14 | 0.56 | 0.16 |
+| 50 | cda | 1.19 / 1.39 | 0.39 | 0.12 | 0.56 | 0.16 |
+| 50 | cda_zmq (inproc) | 53.22 / 63.05 | 2.51 | 49.97 | 0.58 | 0.18 |
 
-- `cda_zmq`'da sürenin %70-92'si piyasa aşamasında: bariyer (STATUS ve ORDER'ların
+- `cda_zmq`'da sürenin %81-94'ü piyasa aşamasında: bariyer (STATUS ve ORDER'ların
   herkese ulaşması) ve TRADE/NACK onay turları. Ajan aşaması da yayın yaptığı için
-  büyür. SimPy 50 ajanda bile ~1 ms; süreç içi backend'lerde adımın yaklaşık
-  yarısı, `cda_zmq`'da %5'in altında.
-- 50 ajanda adım p95'i 159 ms: 15 dakikalık bir adım için gerçek zamanın çok
-  altında. 3 günlük 50 ajan koşusu ~30 sn sürüyor.
+  büyür. SimPy 50 ajanda bile ~0.6 ms; süreç içi backend'lerde adımın yaklaşık
+  yarısı, `cda_zmq`'da %4'ün altında.
+- 50 ajanda adım p95'i 63 ms: 15 dakikalık bir adım için gerçek zamanın çok
+  altında. 3 günlük 50 ajan `cda_zmq` koşusu ~15 sn sürüyor.
 
 **Doğruluk:** dokuz koşunun hepsinde kısıt ihlali 0, adım başına enerji dengesi
-hatası ≤ 7e-15 kWh (kayan nokta), Mesa-SimPy saati hiç ayrışmadı (`SyncError`
+hatası ≤ 5.3e-15 kWh (kayan nokta), Mesa-SimPy saati hiç ayrışmadı (`SyncError`
 yok). `cda_zmq` her N'de `cda` ile aynı işlem sayısını, aynı yerel hacmi ve aynı
 faturaları verdi (`same_as_cda`). İletişimde kayıp, zaman aşımı, NACK ve geç
 mesaj 0; önerilen her işlem onaylandı.
@@ -183,22 +184,28 @@ mesaj 0; önerilen her işlem onaylandı.
 
 | N | şebeke bağımlılığı baseline → P2P | azalma | işlem başarı oranı | talep karşılama | topluluk faturası baseline → P2P (TL) | tasarruf (TL) |
 |---|---|---|---|---|---|---|
-| 10 | %37.5 → %24.3 | %35.3 | 0.116 | 0.353 | −209.1 → −274.0 | 64.8 |
-| 30 | %39.5 → %24.7 | %37.5 | 0.116 | 0.375 | −721.3 → −925.3 | 204.0 |
-| 50 | %39.3 → %24.5 | %37.6 | 0.115 | 0.376 | −1217.7 → −1550.1 | 332.5 |
+| 10 | %46.9 → %19.6 | %58.3 | 0.255 | 0.583 | −90.1 → −200.4 | 110.4 |
+| 30 | %45.8 → %20.1 | %56.0 | 0.236 | 0.560 | −323.4 → −635.3 | 311.9 |
+| 50 | %43.7 → %20.1 | %54.2 | 0.228 | 0.542 | −521.2 → −1006.4 | 485.2 |
 
-Bu tablo Faz 5 ölçümüdür ve kalibrasyondan önceki modelle alındı (eski PV tablosu ve tüketim eğrisi, perakende 3.50). O sırada batarya, netin güç ve pencere sınırına kadar olan kısmını alıyordu. Aşağıdaki Faz 6 tabloları doluluk payı ve kalibre edilmiş modelle yeniden koşuldu.
+Bu tablo tek seed'dir (42). 10 ajan satırı Faz 6'daki aynı koşuyla birebir
+aynıdır (%58.27); 8 seed'in ortalaması %54.3 ± 3.1 (aşağıda), seed 42 ikinci en
+yüksek değer. Kalibrasyondan önceki Faz 5 ölçümü
+(5 Aralık 2026, Linux 6.18 x86_64, 4 çekirdek; eski PV ve tüketim eğrisi,
+perakende 3.50, eski batarya kuralı) azalmayı %35-38, 50 ajanda adım p95'ini
+159 ms vermişti; süre farkının bir kısmı makine farkıdır.
 
 - Şebeke bağımlılığı = şebekeden alım / toplam tüketim. Fatura negatif: Haziran'da
   topluluk şebekeye sattığından fazla kazanıyor; P2P bu kazancı artırıyor.
 - İşlem başarı oranı = yerelde karşılanan emir hacmi / toplam emir hacmi (her
-  yerel kWh bir alış ve bir satış emrini doldurur). Yazın satış hacmi alışın ~5
-  katı olduğu için oran düşük; talep karşılama (yerel kWh / alış emri hacmi)
-  hanelerin şebekeye kalan talebinin ~%37'sinin komşulardan geldiğini gösteriyor.
-- Gecikme (`cda_zmq`, p50 / p95 ms): PUB-SUB 1.81 / 3.70 (10, tcp), 20.89 / 38.21
-  (30, tcp), 38.82 / 87.61 (50, inproc); onay RTT 0.62 / 1.38, 1.83 / 3.49,
-  1.58 / 3.65; bariyer 2.77 / 4.28, 33.47 / 48.25, 73.33 / 113.51.
-- Fallback 3 günde ≤ 0.0006 kWh (hepsi export), kapasite kaybı ≤ 4e-5 kWh.
+  yerel kWh bir alış ve bir satış emrini doldurur). Yazın satış hacmi alışın
+  ~3.6-3.7 katı olduğu için oran düşük; talep karşılama (yerel kWh / alış emri
+  hacmi) hanelerin şebekeye kalan talebinin %54-58'inin komşulardan geldiğini
+  gösteriyor.
+- Gecikme (`cda_zmq`, p50 / p95 ms): PUB-SUB 0.97 / 1.67 (10, tcp), 10.13 / 16.98
+  (30, tcp), 19.46 / 37.45 (50, inproc); onay RTT 0.53 / 1.12, 1.69 / 3.42,
+  1.94 / 3.79; bariyer 1.53 / 1.75, 17.09 / 19.41, 37.29 / 43.28.
+- Fallback ve kapasite kaybı bu koşularda 0 kWh.
 
 Rakamlar tek makinede tek koşudur; mutlak süreler makineye göre değişir,
 oranlar ve doğruluk sonuçları değişmez. Gerçek veri geldiğinde aynı deney
@@ -267,10 +274,10 @@ en çok ~2 puan oynatır, seed sapmasının içinde.
 Bu koşu: 7 Aralık 2026, `calibration` dalı (0c55e89), macOS 26.6.2 arm64,
 Python 3.13.1; 417 koşu hatasız, 40 sn. Mutlak süreler makineye göredir.
 
-Gerçek profil aşağıdaki tabloda kalibrasyondan **önce** koşuldu ve yeniden
-koşulmadı; gerçek profil sentetik eğriyi kullanmadığı için tüketim ve PV
-değişmez, ama tarife o koşuda 3.50'ydi. Gerçek profil aynı betikle üretildi (`results/analysis_istanbul/`). Girdi:
-Ausgrid Solar Home 2012–2013 (CC BY 4.0) ve İstanbul PVGIS 2019. Ayarlar
+Gerçek profil aynı betikle, kalibre edilmiş tarifeyle (3.24 / 1.20) koşuldu
+(`results/analysis_istanbul/`): 7 Aralık 2026, `edge-cases` dalı (eb6d016),
+macOS 27.2.1 arm64, Python 3.13.1; 417 koşu hatasız, ~2 dk. Girdi: Ausgrid
+Solar Home 2012–2013 ve İstanbul PVGIS 2019. Ayarlar
 `microgrid/profiles/real_data.py` içinde: yarım saat iki eşit 15 dakikaya
 bölünür, tüketim ~6.6 kWh/gün olacak şekilde tek katsayıyla ölçeklenir
 (dosyada 6.58), tarihler 182 gün kaydırılır, PV = PVGIS kW/kWp × hanenin
@@ -278,7 +285,10 @@ kWp'si (dosyada ortalama 19.7 kWh/gün). Yaz penceresi 2013-06-21, kış
 2013-12-21. OPSD ana sonuç değildir. Resmi Ausgrid sayfası dosyayı artık
 vermediği için kullanılan kopya
 [pierreh.eu](https://pierreh.eu/downloads/Ausgrid_solar_home_data.zip)
-üzerindeki CC BY 4.0 arşividir (`Solar home 2012-2013.csv`).
+üzerindeki arşivdir (`Solar home 2012-2013.csv`). Arşivin README'sine göre
+Ausgrid veriyi 2014'te CC BY 3.0 Australia lisansıyla yayımladı. SHA-256
+(7 Aralık 2026): zip `5a766f52b6c8b3b72730380f4422e478934bc94640a4b089dd0e0e3c055c5d82`,
+CSV `e4be46b3c9991c65735a9545319a2f1c33be8e639c75a17a88e0323a8e5098be`.
 
 Bu profilde her alış fiyatı her satış fiyatının üstündedir, toplam eşleşen
 kWh aktivasyon sırasından bağımsızdır. Seed'ler aynı sayıyı verdiği için
@@ -287,8 +297,13 @@ ihlali 0.
 
 | Mevsim | Bağımlılık baseline → P2P | Azalma | Talep karşılama | Tasarruf (TL / 3 gün) |
 |---|---|---|---|---|
-| Yaz (21 Haziran) | %56.0 → %30.8 | %44.9 | 0.449 | 102.3 |
-| Kış (21 Aralık) | %68.3 → %57.8 | %15.3 | 0.153 | 77.8 |
+| Yaz (21 Haziran) | %56.0 → %30.8 | %44.9 | 0.449 | 90.8 |
+| Kış (21 Aralık) | %68.3 → %57.8 | %15.3 | 0.153 | 69.0 |
+
+Kalibrasyon bu profilde tüketimi ve PV'yi değiştirmez (ikisi de dosyadan
+gelir); enerji sütunları önceki koşuyla aynıdır. Yalnızca tasarruf değişti:
+perakende 3.50 iken 102.3 / 77.8 TL'ydi. Oran (0.887) fiyat bandının
+daralmasına (2.30 → 2.04 TL/kWh) eşittir.
 
 ## Kalibrasyon
 
@@ -412,8 +427,9 @@ raporluyor. Bu yüzden aynı türden ölçüleri kendi koşularımızdan da çı
   Erol, 7 Aralık 2026). Model Doğrulama Planı, Aşama 4.
 - **Bataryasız prosumer yok.** Python modelinde her prosumer'a batarya verilir;
   0 kWh reddedilir. Web sayfası bataryasız prosumer'a izin verir.
-- **Gerçek veri koşusu ve Faz 5 performans tablosu kalibrasyondan öncedir**
-  (yukarıda belirtildi); gerçek profil hattı tüketimi 6.6 kWh/gün'e ölçekler.
+- **Gerçek profil Avustralya hanelerinden gelir.** Hat tüketimi 6.6
+  kWh/gün'e ölçekler ve tarihleri 182 gün kaydırır; gün içi şekil Türk
+  hanesininki değildir. Ana sonuç sentetik (kalibre) profildir.
 
 ## Davranış çeşitliliği
 
