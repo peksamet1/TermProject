@@ -348,6 +348,36 @@ Türkiye'de evler gündüz daha çok tüketiyor, güneş enerjisi komşuda daha 
 kullanılıyor (yaz +10.3, kış +12.8 puan). Tarife enerjiye dokunmaz, yalnızca
 TL'yi değiştirir. Koşul: 7 Aralık 2026, macOS 26.6.2 arm64, Python 3.13.1.
 
+### Literatürle karşılaştırma
+
+Sonucumuz benzer çalışmalarla aynı büyüklükte mi? (Model Doğrulama Planı,
+Aşama 6.) Konut P2P çalışmalarının çoğu bizim ana ölçümüz olan "P2P'siz
+duruma göre şebeke bağımlılığındaki azalma"yı değil, maliyet azalmasını
+raporluyor. Bu yüzden aynı türden ölçüleri kendi koşularımızdan da çıkardık:
+10 ajan, 3 gün, seed 42–49 (n=8), `logging` ile `cda`, 7 Aralık 2026.
+
+| Ölçü | Yaz | Kış |
+|---|---|---|
+| Bağımlılıktaki azalma | %54.3 ± 3.1 | %24.6 ± 2.3 |
+| Öz yeterlilik (1 − bağımlılık), P2P'siz → P2P'li | 0.54 → 0.79 | 0.42 → 0.57 |
+| Consumer'ların toplam faturasındaki azalma | %23.3 ± 0.8 | %12.5 ± 0.6 |
+| PV üretimi / tüketim | 2.29 | 0.85 |
+
+Özetini okuyabildiğimiz kaynaklar:
+
+| Çalışma | Koşul | Sonuç | Karşılaştırma |
+|---|---|---|---|
+| Long, Wu, Zhou, Jenkins (2018), *Applied Energy* 226:261–276 ([özet](https://ideas.repec.org/a/eee/appene/v226y2018icp261-276.html)) | Konut topluluğu, PV + batarya, optimizasyonla batarya kontrolü; yıllık | Topluluk enerji maliyeti %30 düşük; consumer faturası ~%12.4 düşük | Geleneksel peer-to-grid (P2P'siz) |
+| Dwivedi vd. (2022), [arXiv:2212.02318](https://arxiv.org/abs/2212.02318) | IEEE 123 baralı besleyicide bir mikrogrid, evlerin PV ve depolaması, işbirlikçi oyun kuramı; yıllık | Toplam maliyette %5.81 fayda | Özette belirtilmemiş |
+| Saxena vd. (2019), [arXiv:1907.12370](https://arxiv.org/abs/1907.12370) | Konut topluluğu, çift taraflı açık artırma, blokzincir | Haftalık %6 tasarruf, tepe talepte %46 azalma | Özette belirtilmemiş |
+
+**Değerlendirme:**
+- **Fatura azalması aynı büyüklükte.** Kış consumer faturasındaki %12.5'lik azalma, Long vd.'nin yıllık ~%12.4'üyle aynı mertebede. Yaz %23.3 daha yüksek; yıllık ortalamamız bu ikisinin arasında olur, ama yıllık koşu yapılmadı.
+- **Topluluk maliyeti karşılaştırılamıyor.** Yazın topluluk şebekeye sattığından fazla kazanıyor, yani faturası negatif. Bu durumda "%30 düşük" gibi bir yüzde anlamsız.
+- **Yaz azalması (%54) bulduğumuz diğer rakamların üstünde.** Sebebi büyük olasılıkla Haziran'da PV'nin tüketimin 2.3 katı olması: satılacak fazla bol, kısıtlayan alıcı tarafı. Kışın PV/tüketim 0.85 ve azalma %25.
+- **Bizi iyimser yapan varsayımlar:** Ağ kaybı yok, iletişim kayıpsız, yalnızca 3 günlük pencereler.
+- **Karşılaştırmanın sınırı:** Okuyabildiğimiz özetlerin hiçbiri bizim tanımımızla bir "P2P'siz bağımlılık" rakamı vermiyor. Bu yüzden ana sonucumuz için doğrudan bir literatür aralığı veremiyoruz; aralık yalnızca fatura üzerinden kurulabildi.
+
 ### Kısıtlar
 
 - **Mahsuplaşma aylık, model 15 dakikalık.** Meskende ihtiyaç fazlası aynı ay
