@@ -35,6 +35,7 @@ from microgrid.config import (
     BehaviorConfig,
     SimulationConfig,
     TariffConfig,
+    in_window,
 )
 from microgrid.market.base import Order, OrderSide
 from microgrid.metrics import compatible_kwh, run_kpis
@@ -566,8 +567,9 @@ def test_page_engine_replays_a_run_with_behavior_types(backend, seed, tmp_path):
 
 
 def test_page_engine_replays_night_sellers(tmp_path):
-    """Every prosumer a night seller: inside 18-23 they sell from storage at
-    the fixed window ask, outside it they store their whole surplus."""
+    """Every prosumer a night seller: inside the window (20-00) they sell
+    from storage at the fixed window ask, outside it they store their whole
+    surplus."""
     config = _typed(trading_share=1.0, trading_weights={"night_seller": 1.0})
     steps = _assert_replays(config, tmp_path)
     window = config.behavior.trading_types["night_seller"]
@@ -577,7 +579,8 @@ def test_page_engine_replays_night_sellers(tmp_path):
     )
     window_asks = [
         o for t, step in enumerate(steps) for o in step["orders"]
-        if o[1] == "sell" and 18 <= (t % 96) / 4 < 23
+        if o[1] == "sell"
+        and in_window((t % 96) / 4, window.window_start_hour, window.window_end_hour)
     ]
     assert window_asks and all(o[3] == pytest.approx(ask) for o in window_asks)
 
@@ -757,7 +760,7 @@ def test_page_renders_behavior_types(tmp_path):
     assert r["fixed"] == "auto" and "otomatiğe alındı" in r["fixToast"]
     assert "1 evin tipi elle seçildi" in r["note"]
     assert "Bu adımda eşleşen / uyumlu" in r["now"] and "Şimdiye kadar bağımlılık" in r["now"]
-    for shown in ("Elektrikli araç", "Gece satıcısı", "Satış penceresi", "18:00–23:00", "ask marjı 0,90", "şu an içinde"):
+    for shown in ("Elektrikli araç", "Gece satıcısı", "Satış penceresi", "20:00–00:00", "ask marjı 0,70", "şu an içinde"):
         assert shown in r["detail"], shown
     assert "Gece satıcısı" in r["loggingDetail"]
     for shown in ("CDA eşleşme oranı", "kriter 3 eşiği 0,5", "İşlem başarısı", "Kural ihlali"):

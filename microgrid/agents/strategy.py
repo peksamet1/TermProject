@@ -22,7 +22,7 @@ book, and SoC moves the clearing price.
 ``soc_pricing=False`` prices both sides at the fixed margin whatever the
 battery holds; the battery share above is unchanged. The trading behavior
 types (``TradingBehavior`` in ``microgrid.config``) use it with wide margins,
-e.g. an opportunist asking 3.27 or a bargain buyer bidding 1.43 at the default
+e.g. an opportunist asking 3.04 or a bargain buyer bidding 1.40 at the default
 tariff. Such orders can miss the other side's price, which is what makes the
 CDA's price priority decide the outcome.
 

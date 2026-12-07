@@ -237,8 +237,12 @@ def _default_trading_types() -> dict[str, TradingBehavior]:
         "cheap_seller": TradingBehavior(sell_margin=0.05, soc_pricing=False),  # asks ~1.30
         "eager_buyer": TradingBehavior(buy_margin=0.0, soc_pricing=False),  # bids 3.24
         "bargain_buyer": TradingBehavior(buy_margin=0.9, soc_pricing=False),  # bids ~1.40
+        # Sells from storage 20:00-00:00, after the June sunset and around the
+        # EPİAŞ evening peak (21:00 in summer), at ~2.63: below a consumer's
+        # bid (2.73). The first choice, 18:00-23:00 at ~3.04, sold almost
+        # nothing (README "Davranış çeşitliliği").
         "night_seller": TradingBehavior(
-            window_start_hour=18.0, window_end_hour=23.0, window_sell_margin=0.9, reserve_soc=0.30
+            window_start_hour=20.0, window_end_hour=0.0, window_sell_margin=0.7, reserve_soc=0.30
         ),
     }
 

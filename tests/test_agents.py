@@ -592,7 +592,7 @@ def test_each_home_gets_its_own_strategy():
 
 # --- Night seller ----------------------------------------------------------------
 
-EVENING = 76  # 19:00, inside the 18:00-23:00 window
+EVENING = 84  # 21:00, inside the 20:00-00:00 window
 NIGHT = 12  # 03:00
 NOON = 48
 
@@ -619,7 +619,7 @@ def test_night_seller_discharges_and_sells_high_in_the_window():
     assert home.battery_flow_kwh == pytest.approx(-1.25)
     assert order.side is OrderSide.SELL
     assert order.quantity_kwh == pytest.approx(0.2 + 1.25)
-    assert order.price_tl_per_kwh == pytest.approx(FEED_IN + 0.9 * BAND)
+    assert order.price_tl_per_kwh == pytest.approx(FEED_IN + 0.7 * BAND)
 
 
 def test_night_seller_covers_its_own_deficit_first():

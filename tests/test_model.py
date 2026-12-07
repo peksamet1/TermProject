@@ -18,6 +18,7 @@ from microgrid.config import (
     BehaviorConfig,
     SimulationConfig,
     TradingBehavior,
+    in_window,
 )
 from microgrid.model import MicrogridModel, assign_behaviors
 
@@ -438,7 +439,7 @@ def test_home_spread_draws_move_no_other_number():
 
 @pytest.mark.parametrize("backend", ["cda", "logging"])
 def test_night_seller_never_sells_into_its_reserve(backend):
-    """Inside 18:00-23:00 a night seller's SoC never ends a step below
+    """Inside 20:00-00:00 a night seller's SoC never ends a step below
     reserve_soc (or soc_min), and it does discharge there."""
     config = _golden_config(
         backend, trading_share=1.0, trading_weights={"night_seller": 1.0}
@@ -454,7 +455,8 @@ def test_night_seller_never_sells_into_its_reserve(backend):
     assert (sellers["SoC"] >= config.battery.soc_min - 1e-9).all()
     # Agent rows are keyed by Mesa time: row t holds step t - 1 (hour of its start).
     hour = (sellers.index.get_level_values("Step") - 1) % config.steps_per_day * config.step_hours
-    window = sellers[(hour >= behavior.window_start_hour) & (hour < behavior.window_end_hour)]
+    inside = [in_window(h, behavior.window_start_hour, behavior.window_end_hour) for h in hour]
+    window = sellers[inside]
     assert (window["SoC"] >= behavior.reserve_soc - 1e-9).all()
     assert (window["BatteryFlow"] < 0).any()
 
