@@ -161,7 +161,7 @@ def season_windows(
     candidates = stamps.iloc[: len(stamps) - need + 1]
 
     def pick(target: int) -> str:
-        doy = candidates.dt.dayofyear.to_numpy()
+        doy = candidates.dt.day_of_year.to_numpy()
         distance = abs(doy - target)
         distance = [min(d, 365 - d) for d in distance]
         chosen = candidates.iloc[int(pd.Series(distance).idxmin())]
